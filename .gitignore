@@ -1,5 +1,5 @@
-node_modules
-dist
+/node_modules
+/dist
 .env
 .env.local
 *.log
@@ -7,7 +7,7 @@ dist
 coverage
 tmp
 
-scripts/out
-data
+/scripts/out
+/data
 .env.*
 !.env.example
