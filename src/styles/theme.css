@@ -1,0 +1,69 @@
+/* ZeroTerminal design tokens. Dark is the default; light via [data-theme="light"]. */
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+  --font-ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-num: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --bg: #0a0d13;
+  --bg-elev: #0f131b;
+  --panel: #121722;
+  --panel-2: #171d2b;
+  --hover: #1b2232;
+  --active: #222b3f;
+  --border: #1e2636;
+  --border-strong: #2a3550;
+  --text: #dbe1ec;
+  --text-2: #9aa5b8;
+  --text-3: #66718a;
+  --accent: #2ee6b0;
+  --accent-2: #4f8cff;
+  --accent-soft: rgba(46, 230, 176, 0.12);
+  --up: #26d9a0;
+  --down: #f0626f;
+  --warn: #f5b942;
+  --info: #4f8cff;
+  --up-soft: rgba(38, 217, 160, 0.14);
+  --down-soft: rgba(240, 98, 111, 0.14);
+  --chart-bg: #0d1119;
+  --chart-grid: rgba(255, 255, 255, 0.045);
+  --chart-text: #8b97ad;
+  --crosshair: #6b7894;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --ring: 0 0 0 2px rgba(46, 230, 176, 0.45);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #eef1f6;
+  --bg-elev: #f6f8fb;
+  --panel: #ffffff;
+  --panel-2: #f3f5f9;
+  --hover: #eaeef5;
+  --active: #dfe6f2;
+  --border: #dde3ee;
+  --border-strong: #c3cddf;
+  --text: #1a2233;
+  --text-2: #515d75;
+  --text-3: #8591a8;
+  --accent: #0aa97e;
+  --accent-2: #2f6df0;
+  --accent-soft: rgba(10, 169, 126, 0.12);
+  --up: #0f9d76;
+  --down: #d6455b;
+  --warn: #c98a07;
+  --info: #2f6df0;
+  --up-soft: rgba(15, 157, 118, 0.12);
+  --down-soft: rgba(214, 69, 91, 0.12);
+  --chart-bg: #ffffff;
+  --chart-grid: rgba(20, 30, 60, 0.07);
+  --chart-text: #5b6780;
+  --crosshair: #8591a8;
+  --shadow: 0 10px 30px rgba(20, 30, 60, 0.16), 0 2px 8px rgba(20, 30, 60, 0.1);
+  --ring: 0 0 0 2px rgba(10, 169, 126, 0.4);
+  color-scheme: light;
+}

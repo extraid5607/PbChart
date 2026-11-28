@@ -1,0 +1,8 @@
+# Extra response headers for Cloudflare Pages and Netlify (they read this file from the build output).
+# The Content-Security-Policy is NOT set here on purpose: it ships as <meta> tags inside index.html and sandbox.html, so it also
+# works on hosts that cannot send headers (GitHub Pages). Do not add a site-wide CSP header here: it would also apply to
+# /sandbox.html and, combined with that page's own policy, stop the script sandbox from starting.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

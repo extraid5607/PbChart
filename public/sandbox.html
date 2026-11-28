@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!-- Script sandbox page. Loaded in <iframe sandbox="allow-scripts"> (opaque origin: no cookies, no storage, no access to the app).
+         The policy below is the wall that stops user/AI-written indicator code from using the network: connect-src 'none' also
+         applies to the Blob worker that runs the code (a worker inherits the CSP of the document that created it).
+         It is a separate document (not srcdoc) so the app's own stricter policy is not inherited. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'" />
+    <title>ZeroTerminal script sandbox</title>
+  </head>
+  <body>
+    <script>
+      (function () {
+        'use strict';
+        var worker = null;
+        function post(m) {
+          parent.postMessage(m, '*');
+        }
+        window.addEventListener('message', function (e) {
+          if (e.source !== parent) return;
+          var d = e.data;
+          if (!d || typeof d !== 'object') return;
+          if (d.type === 'init') {
+            if (worker) return;
+            try {
+              worker = new Worker(URL.createObjectURL(new Blob([String(d.source)], { type: 'text/javascript' })));
+            } catch (err) {
+              post({ type: 'fatal', error: 'could not start worker: ' + (err && err.message) });
+              return;
+            }
+            worker.onmessage = function (ev) {
+              post(ev.data);
+            };
+            worker.onerror = function (ev) {
+              post({ type: 'fatal', error: String((ev && ev.message) || 'worker error') });
+            };
+            post({ type: 'ready' });
+            return;
+          }
+          if (worker) worker.postMessage(d);
+        });
+        post({ type: 'hello' });
+      })();
+    </script>
+  </body>
+</html>
