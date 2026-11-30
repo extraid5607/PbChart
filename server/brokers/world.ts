@@ -388,8 +388,10 @@ export class WorldCandleBackend implements CandleBackend {
   async fetch(rec: InstrumentRecord, base: string, from: number, to: number): Promise<{ rows: CandleRow[]; dropped: number }> {
     const yint = YAHOO_INTERVAL[base];
     if (!yint) throw new BrokerError(`Unsupported interval: ${base}`, 'bad_request');
+    const maxSec = (MAX_DAYS[base] ?? 55) * 86_400;
+    const clampedFrom = Math.min(to - 60, Math.max(from, to - maxSec));
     const payload = await fetchYahooChart(this.fetchImpl, rec.token, {
-      period1: String(from),
+      period1: String(clampedFrom),
       period2: String(to),
       interval: yint,
       includePrePost: 'false',

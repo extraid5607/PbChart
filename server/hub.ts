@@ -26,7 +26,7 @@ import {
 } from './brokers/world';
 import { toHubSymbol } from './brokers/symbols';
 import { MasterCache, type BrokerLink, type CandleBackend, type ConnectContext, type SymbolMaster, type UpstreamLike } from './brokers/types';
-import { fetchYahooLtp, FreeSymbolMaster, makeYahooUpstream, toYahooSymbol, YahooCandleBackend } from './brokers/yahoo';
+import { fetchYahooQuote, FreeSymbolMaster, makeYahooUpstream, toYahooSymbol, YahooCandleBackend } from './brokers/yahoo';
 import { COOKIE_PERSONAL, PersonalSession, PersonalSessions } from './personal';
 import { COOKIE_SID, COOKIE_UNLOCK, OwnerAuth, UnlockGate, UserSession, UserSessions, parseCookies } from './auth';
 import { ClientConn, type Access, type ClientHost, type Transport } from './clients';
@@ -291,19 +291,22 @@ export class Hub implements ClientHost {
     if (hit) return hit;
     try {
       let ltp: number;
+      let prevClose: number | undefined;
       if (a.personal) {
         ltp = await a.personal.link.ltp(rec); // the adapter paces its own REST calls
       } else if (a.free) {
         const ysym = toYahooSymbol(rec);
         if (!ysym) throw new HttpError(400, 'broker_required', 'Futures and commodities require a connected broker.');
         await this.yahooCandles.pace();
-        ltp = await fetchYahooLtp(this.fetchImpl, ysym);
+        const yq = await fetchYahooQuote(this.fetchImpl, ysym);
+        ltp = yq.ltp;
+        prevClose = yq.prevClose;
       } else {
         const tokens = a.tokens!;
         await tokens.bucket.take();
         ltp = await this.rest.ltp(await tokens.get(), rec);
       }
-      const q: QuoteResponse = { sym: rec.id, ltp, ts: this.now() };
+      const q: QuoteResponse = { sym: rec.id, ltp, ts: this.now(), ...(prevClose ? { prevClose } : {}) };
       this.quotes.set(key, q, this.cfg.timing.quoteTtlMs);
       return q;
     } catch (e) {

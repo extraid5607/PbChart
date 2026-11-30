@@ -142,7 +142,18 @@ export class HubClient {
   }
 
   async json<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await this.fetchImpl(this.base + path, { credentials: this.base ? 'include' : 'same-origin', ...init });
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 20_000);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(this.base + path, {
+        credentials: this.base ? 'include' : 'same-origin',
+        signal: ac.signal,
+        ...init,
+      });
+    } finally {
+      clearTimeout(t);
+    }
     if (!res.ok) {
       let msg = `Server error ${res.status}`;
       try {
@@ -341,6 +352,8 @@ export class IndiaProvider implements MarketProvider {
   readonly exactBars = false;
   readonly client: HubClient;
   private infoCache = new Map<string, SymbolInfo>();
+  private prevCloseCache = new Map<string, number>();
+  private prevCloseInflight = new Map<string, Promise<number | undefined>>();
   private statusListeners = new Set<(s: FeedStatus) => void>();
   private cur: FeedStatus = { state: 'connecting', detail: 'Indian feed · idle', lastTickAt: 0 };
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -427,12 +440,90 @@ export class IndiaProvider implements MarketProvider {
     };
   }
 
+  private ensurePrevClose(sym: SymbolInfo): Promise<number | undefined> {
+    const hit = this.prevCloseCache.get(sym.id);
+    if (hit !== undefined) return Promise.resolve(hit);
+    let p = this.prevCloseInflight.get(sym.id);
+    if (!p) {
+      p = (async () => {
+        try {
+          const qr = await this.client.json<{ ltp?: number; prevClose?: number }>(`/api/in/quote?sym=${encodeURIComponent(sym.id)}`);
+          if (typeof qr.prevClose === 'number' && qr.prevClose > 0) {
+            this.prevCloseCache.set(sym.id, qr.prevClose);
+            return qr.prevClose;
+          }
+        } catch {
+          /* fall back to daily candles */
+        }
+        try {
+          const rows = await this.history(sym, '1d', { limit: 6 });
+          if (rows.length >= 2) {
+            // If the latest daily bar matches today in IST, the previous bar's close is previous session close;
+            // otherwise the previous bar or earlier close is used cleanly.
+            const latest = rows[rows.length - 1];
+            const prev = rows[rows.length - 2];
+            const pc = latest && prev ? prev.c : undefined;
+            if (pc && pc > 0) {
+              this.prevCloseCache.set(sym.id, pc);
+              return pc;
+            }
+          }
+        } catch {
+          /* optional */
+        }
+        return undefined;
+      })().finally(() => this.prevCloseInflight.delete(sym.id));
+      this.prevCloseInflight.set(sym.id, p);
+    }
+    return p;
+  }
+
   subscribeQuote(sym: SymbolInfo, cb: (q: Quote) => void): Unsubscribe {
     this.startStatusTimer();
+    let active = true;
+    let lastTick: IndiaTick | null = null;
+    let requestedPc = false;
+    const emit = (t: IndiaTick, pc?: number) => {
+      cb({ sym: sym.id, last: t.ltp, ts: t.ts, rx: Date.now(), prevClose: pc, open: t.o, high: t.h, low: t.l, volume: t.cumVol });
+    };
     const off = this.client.subscribeTicks(sym.id, (t) => {
-      cb({ sym: sym.id, last: t.ltp, ts: t.ts, rx: Date.now(), prevClose: t.pc, open: t.o, high: t.h, low: t.l, volume: t.cumVol });
+      lastTick = t;
+      if (t.pc !== undefined && t.pc > 0) {
+        this.prevCloseCache.set(sym.id, t.pc);
+        emit(t, t.pc);
+        return;
+      }
+      const cached = this.prevCloseCache.get(sym.id);
+      if (cached !== undefined) {
+        emit(t, cached);
+        return;
+      }
+      emit(t, undefined);
+      if (!requestedPc) {
+        requestedPc = true;
+        void this.ensurePrevClose(sym).then((pc) => {
+          if (active && pc !== undefined && lastTick) emit(lastTick, pc);
+        });
+      }
     });
+    // If market is closed or WS tick hasn't arrived yet (e.g. newly attached broker), seed price + prevClose from REST once
+    const seedTimer = setTimeout(() => {
+      if (!active || lastTick) return;
+      void Promise.allSettled([
+        this.client.json<{ ltp: number; ts?: number; prevClose?: number }>(`/api/in/quote?sym=${encodeURIComponent(sym.id)}`),
+        this.ensurePrevClose(sym),
+      ]).then(([qRes, pcRes]) => {
+        if (!active || lastTick) return;
+        const qr = qRes.status === 'fulfilled' ? qRes.value : null;
+        const pc = qr?.prevClose ?? (pcRes.status === 'fulfilled' ? pcRes.value : undefined);
+        if (qr && Number.isFinite(qr.ltp) && qr.ltp > 0) {
+          cb({ sym: sym.id, last: qr.ltp, ts: qr.ts ?? Date.now(), rx: Date.now(), ...(pc ? { prevClose: pc } : {}) });
+        }
+      });
+    }, 900);
     return () => {
+      active = false;
+      clearTimeout(seedTimer);
       off();
       this.maybeStopTimer();
     };

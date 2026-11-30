@@ -119,6 +119,7 @@ export interface QuoteResponse {
   sym: string;
   ltp: number;
   ts: number;
+  prevClose?: number;
 }
 
 // ---- client -> server (WebSocket /ws) ----

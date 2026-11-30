@@ -19,16 +19,16 @@ export type SeriesEvent =
   | { type: 'patch'; candles: Candle[] };
 
 export const INITIAL_BARS: Record<Interval, number> = {
-  '1m': 1500,
-  '3m': 1500,
-  '5m': 1500,
-  '15m': 1500,
-  '30m': 1500,
-  '1h': 1500,
-  '2h': 1500,
-  '4h': 1500,
-  '1d': 1500,
-  '1w': 800,
+  '1m': 350,
+  '3m': 350,
+  '5m': 400,
+  '15m': 400,
+  '30m': 400,
+  '1h': 400,
+  '2h': 400,
+  '4h': 400,
+  '1d': 365,
+  '1w': 260,
 };
 
 const DISPOSE_GRACE_MS = 30_000;

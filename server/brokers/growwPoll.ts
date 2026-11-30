@@ -18,12 +18,14 @@ export const MAX_WATCHED = 150;
 /** re-send an unchanged price at least this often, so a quiet stock still looks alive */
 const HEARTBEAT_MS = 5_000;
 
+export type LtpEntry = number | { ltp: number; close?: number };
+
 export interface GrowwPollOptions {
   cfg: HubConfig;
   log: Logger;
   events: UpstreamEvents;
-  /** one REST call: exchange symbols ("NSE_RELIANCE") → last prices. Throws BrokerError. Missing symbols are simply absent. */
-  fetchLtp: (keys: string[]) => Promise<Map<string, number>>;
+  /** one REST call: exchange symbols ("NSE_RELIANCE") → last prices (or { ltp, close }). Throws BrokerError. Missing symbols are simply absent. */
+  fetchLtp: (keys: string[]) => Promise<Map<string, LtpEntry>>;
   /** (exchangeType, token) → the exchange symbol the endpoint wants; undefined = not a symbol we can price */
   keyOf: (exchangeType: number, token: string) => string | undefined;
   now?: () => number;
@@ -166,10 +168,12 @@ export class GrowwPoller implements UpstreamLike {
     }
   }
 
-  private emit(chunk: Array<{ exchangeType: number; token: string; key: string }>, prices: Map<string, number>): void {
+  private emit(chunk: Array<{ exchangeType: number; token: string; key: string }>, prices: Map<string, LtpEntry>): void {
     const t = this.now();
     for (const w of chunk) {
-      const ltp = prices.get(w.key);
+      const raw = prices.get(w.key);
+      const ltp = typeof raw === 'number' ? raw : raw?.ltp;
+      const close = typeof raw === 'object' && raw !== null && typeof raw.close === 'number' && Number.isFinite(raw.close) && raw.close > 0 ? raw.close : undefined;
       if (ltp === undefined || !Number.isFinite(ltp) || ltp <= 0) {
         this.badFrames++; // Groww did not return a usable price for this symbol this time
         continue;
@@ -178,7 +182,16 @@ export class GrowwPoller implements UpstreamLike {
       const prev = this.last.get(id);
       if (prev && prev.ltp === ltp && t - prev.at < HEARTBEAT_MS) continue; // unchanged and recently sent
       this.last.set(id, { ltp, at: t });
-      const f: TickFrame = { kind: 'tick', mode: 1, exchangeType: w.exchangeType, token: w.token, seq: ++this.seq, exchTsMs: t, ltp };
+      const f: TickFrame = {
+        kind: 'tick',
+        mode: close !== undefined ? 2 : 1,
+        exchangeType: w.exchangeType,
+        token: w.token,
+        seq: ++this.seq,
+        exchTsMs: t,
+        ltp,
+        ...(close !== undefined ? { close } : {}),
+      };
       this.o.events.frame(f);
     }
   }

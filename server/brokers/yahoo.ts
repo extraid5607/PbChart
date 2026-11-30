@@ -153,6 +153,8 @@ interface YahooChartPayload {
       meta?: {
         regularMarketPrice?: number;
         regularMarketTime?: number;
+        chartPreviousClose?: number;
+        previousClose?: number;
       };
       timestamp?: number[];
       indicators?: {
@@ -169,16 +171,18 @@ interface YahooChartPayload {
   };
 }
 
-export function parseYahooChart(payload: unknown): { rows: CandleRow[]; dropped: number; ltp?: number; marketTimeMs?: number } {
+export function parseYahooChart(payload: unknown): { rows: CandleRow[]; dropped: number; ltp?: number; marketTimeMs?: number; prevClose?: number } {
   const p = payload as YahooChartPayload | null;
   const res = p?.chart?.result?.[0];
   if (!res) return { rows: [], dropped: 0 };
   const ltp = typeof res.meta?.regularMarketPrice === 'number' && Number.isFinite(res.meta.regularMarketPrice) ? res.meta.regularMarketPrice : undefined;
   const marketTimeMs = typeof res.meta?.regularMarketTime === 'number' && Number.isFinite(res.meta.regularMarketTime) ? res.meta.regularMarketTime * 1000 : undefined;
+  const pcRaw = res.meta?.chartPreviousClose ?? res.meta?.previousClose;
+  const prevClose = typeof pcRaw === 'number' && Number.isFinite(pcRaw) && pcRaw > 0 ? pcRaw : undefined;
 
   const ts = res.timestamp ?? [];
   const q = res.indicators?.quote?.[0];
-  if (!q || ts.length === 0) return { rows: [], dropped: 0, ltp, marketTimeMs };
+  if (!q || ts.length === 0) return { rows: [], dropped: 0, ltp, marketTimeMs, prevClose };
 
   const rows: CandleRow[] = [];
   let dropped = 0;
@@ -211,7 +215,7 @@ export function parseYahooChart(payload: unknown): { rows: CandleRow[]; dropped:
     const v = typeof vRaw === 'number' && Number.isFinite(vRaw) && vRaw >= 0 ? vRaw : 0;
     rows.push([Math.floor(t), o, Math.max(h, o, c), Math.min(l, o, c), c, v]);
   }
-  return { rows, dropped, ltp, marketTimeMs };
+  return { rows, dropped, ltp, marketTimeMs, prevClose };
 }
 
 export async function fetchYahooChart(fetchImpl: typeof fetch, ysym: string, params: Record<string, string>, timeoutMs = 15_000): Promise<YahooChartPayload> {
@@ -225,8 +229,13 @@ export async function fetchYahooChart(fetchImpl: typeof fetch, ysym: string, par
       signal: ac.signal,
     });
     if (res.status === 429) throw new BrokerError('Yahoo Finance rate limit reached.', 'rate');
+    if (res.status >= 400 && res.status < 500) throw new BrokerError(`Yahoo Finance rejected request (${res.status})`, 'bad_request');
     if (!res.ok) throw new BrokerError(`Yahoo Finance returned HTTP ${res.status}`, 'network');
-    return (await res.json()) as YahooChartPayload;
+    const json = (await res.json()) as YahooChartPayload;
+    if (json?.chart?.error) {
+      throw new BrokerError(safeText(json.chart.error.description ?? json.chart.error.code ?? 'Yahoo chart error', 120), 'bad_request');
+    }
+    return json;
   } catch (e) {
     if (e instanceof BrokerError) throw e;
     throw new BrokerError(safeText(e, 120), 'network');
@@ -244,7 +253,7 @@ export class YahooCandleBackend implements CandleBackend {
     private readonly fetchImpl: typeof fetch,
     now: () => number = Date.now,
   ) {
-    this.bucket = new TokenBucket(4, 8, now);
+    this.bucket = new TokenBucket(6, 12, now);
   }
 
   maxDays(base: string): number {
@@ -260,8 +269,10 @@ export class YahooCandleBackend implements CandleBackend {
     if (!ysym) throw new BrokerError('Futures and commodities require a connected broker.', 'bad_request');
     const yint = YAHOO_INTERVAL[base];
     if (!yint) throw new BrokerError(`Unsupported interval: ${base}`, 'bad_request');
+    const maxSec = (MAX_DAYS[base] ?? 55) * 86_400;
+    const clampedFrom = Math.min(to - 60, Math.max(from, to - maxSec));
     const payload = await fetchYahooChart(this.fetchImpl, ysym, {
-      period1: String(from),
+      period1: String(clampedFrom),
       period2: String(to),
       interval: yint,
       includePrePost: 'false',
@@ -275,11 +286,15 @@ export class YahooCandleBackend implements CandleBackend {
   }
 }
 
-export async function fetchYahooLtp(fetchImpl: typeof fetch, ysym: string): Promise<number> {
-  const payload = await fetchYahooChart(fetchImpl, ysym, { interval: '1m', range: '1d' });
-  const { ltp } = parseYahooChart(payload);
+export async function fetchYahooQuote(fetchImpl: typeof fetch, ysym: string): Promise<{ ltp: number; prevClose?: number }> {
+  const payload = await fetchYahooChart(fetchImpl, ysym, { interval: '1m', range: '1d' }, 10_000);
+  const { ltp, prevClose } = parseYahooChart(payload);
   if (ltp === undefined || !(ltp > 0)) throw new BrokerError(`No price returned for ${ysym}`, 'network');
-  return ltp;
+  return { ltp, prevClose };
+}
+
+export async function fetchYahooLtp(fetchImpl: typeof fetch, ysym: string): Promise<number> {
+  return (await fetchYahooQuote(fetchImpl, ysym)).ltp;
 }
 
 export function makeYahooUpstream(
@@ -299,15 +314,15 @@ export function makeYahooUpstream(
     now,
     keyOf: (exchangeType, token) => master.yahooKeyOf(exchangeType, token),
     fetchLtp: async (keys) => {
-      const out = new Map<string, number>();
-      // Fetch up to 4 symbols concurrently
-      for (let i = 0; i < keys.length; i += 4) {
-        const batch = keys.slice(i, i + 4);
+      const out = new Map<string, { ltp: number; close?: number }>();
+      // Fetch up to 6 symbols concurrently so full watchlist + active chart stay snappy
+      for (let i = 0; i < keys.length; i += 6) {
+        const batch = keys.slice(i, i + 6);
         await Promise.all(
           batch.map(async (k) => {
             try {
-              const price = await fetchYahooLtp(fetchImpl, k);
-              out.set(k, price);
+              const q = await fetchYahooQuote(fetchImpl, k);
+              out.set(k, { ltp: q.ltp, ...(q.prevClose ? { close: q.prevClose } : {}) });
             } catch {
               /* skip single symbol failure so others still update */
             }

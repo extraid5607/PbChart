@@ -269,11 +269,11 @@ export class Feed {
     let full: ServerMsg | null = null;
     for (const [s, c] of ks.conns) {
       if (c.quote > 0) {
-        full ??= tickMsg(ks.rec.id, f, ts, f.mode >= 2);
+        full ??= tickMsg(ks.rec.id, f, ts, f.mode >= 2, true);
         s.deliver(full);
         this.ticksOut++;
       } else if (c.ltp > 0) {
-        lite ??= tickMsg(ks.rec.id, f, ts, false);
+        lite ??= tickMsg(ks.rec.id, f, ts, false, false);
         s.deliver(lite);
         this.ticksOut++;
       }
@@ -299,7 +299,7 @@ function levels(ls: DepthLevel[]): [number, number, number][] {
   return ls.map((l) => [l.price, l.qty, l.orders]);
 }
 
-function tickMsg(sym: string, f: TickFrame, ts: number, withQuote: boolean): ServerMsg {
+function tickMsg(sym: string, f: TickFrame, ts: number, withQuote: boolean, withClose = withQuote): ServerMsg {
   const m: Extract<ServerMsg, { type: 'tick' }> = { type: 'tick', sym, ltp: f.ltp, ts };
   if (withQuote) {
     if (f.volume !== undefined) m.vol = f.volume;
@@ -307,8 +307,8 @@ function tickMsg(sym: string, f: TickFrame, ts: number, withQuote: boolean): Ser
     if (f.open !== undefined) m.o = f.open;
     if (f.high !== undefined) m.h = f.high;
     if (f.low !== undefined) m.l = f.low;
-    if (f.close !== undefined) m.pc = f.close;
     if (f.avgPrice !== undefined) m.avg = f.avgPrice;
   }
+  if (withClose && f.close !== undefined) m.pc = f.close;
   return m;
 }
