@@ -179,7 +179,7 @@ describe('generateText', () => {
     }) as unknown as typeof fetch;
     const out = await generateText(S('gemini', 'gemini-3.8-flash'), 's', turns, undefined, { fetch: f, retryDelayMs: 0 });
     expect(out).toBe('indicator({ name: "OK" });');
-    expect(urls.some((u) => u.includes('gemini-2.5-flash'))).toBe(true);
+    expect(urls.some((u) => u.includes('gemini-3.5-flash-lite'))).toBe(true);
   });
 });
 

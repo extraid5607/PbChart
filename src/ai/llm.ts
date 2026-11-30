@@ -21,12 +21,12 @@ export interface ChatTurn {
  */
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
   anthropic: 'claude-sonnet-5-5',
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.8-flash',
   openai: 'gpt-4.1',
 };
 
 export const MODEL_PRESETS: Record<LlmProvider, string[]> = {
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'],
   anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
   openai: ['gpt-4.1', 'gpt-4o', 'gpt-4o-mini'],
 };
