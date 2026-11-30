@@ -82,6 +82,8 @@ const CURATED_DEFS: WorldSymbolMeta[] = [
   { id: 'US:WMT', ticker: 'WMT', name: 'Walmart Inc.', market: 'US', exchangeLabel: 'NYSE', kind: 'stock', currency: 'USD', tz: 'America/New_York', tickSize: 0.01, yahooSym: 'WMT' },
   { id: 'US:SPY', ticker: 'SPY', name: 'SPDR S&P 500 ETF Trust', market: 'US', exchangeLabel: 'NYSE', kind: 'stock', currency: 'USD', tz: 'America/New_York', tickSize: 0.01, yahooSym: 'SPY' },
   { id: 'US:QQQ', ticker: 'QQQ', name: 'Invesco QQQ Trust', market: 'US', exchangeLabel: 'NASDAQ', kind: 'stock', currency: 'USD', tz: 'America/New_York', tickSize: 0.01, yahooSym: 'QQQ' },
+  { id: 'US:INDY', ticker: 'INDY', name: 'iShares India 50 ETF (Nifty 50 US)', market: 'US', exchangeLabel: 'NASDAQ', kind: 'stock', currency: 'USD', tz: 'America/New_York', tickSize: 0.01, yahooSym: 'INDY' },
+  { id: 'US:INDA', ticker: 'INDA', name: 'iShares MSCI India ETF', market: 'US', exchangeLabel: 'BATS', kind: 'stock', currency: 'USD', tz: 'America/New_York', tickSize: 0.01, yahooSym: 'INDA' },
 
   // ---- World Indices ----
   { id: 'WORLD:FTSE', ticker: 'FTSE', name: 'FTSE 100 Index (UK)', market: 'WORLD', exchangeLabel: 'LSE', kind: 'index', currency: 'GBP', tz: 'Europe/London', tickSize: 0.01, yahooSym: '^FTSE' },
