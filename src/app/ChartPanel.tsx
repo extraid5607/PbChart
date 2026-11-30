@@ -2,7 +2,7 @@
 // status overlays and the feed badge. All chart logic lives in ChartController.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ArrowLeft, BarChart3, Bell, Camera, ChevronDown, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Maximize, Minus, Pause, Play, Plus, Rewind, RotateCcw, SkipForward, SlidersHorizontal, StepForward, Settings, Settings2, Square, Trash2, X, Lock } from 'lucide-preact';
+import { Activity, ArrowLeft, BarChart3, Bell, Camera, ChevronDown, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Maximize, Minus, Pause, Play, Plus, Rewind, RotateCcw, SkipForward, SlidersHorizontal, StepForward, Settings, Settings2, Square, Trash2, X, Lock } from 'lucide-preact';
 import { ChartController } from '../chart/controller';
 import { formatPrice } from '../chart/format';
 import { getCustomInfo, getIndicatorDef } from '../indicators/registry';
@@ -11,7 +11,7 @@ import { INTERVALS, type Interval, type SymbolInfo } from '../types';
 import type { FlowInfo } from '../chart/orderflow/flow';
 import { CHART_TYPES, FP_MULTS, mutate, setActive, updatePanel, workspace, type ChartType, type PanelState, type ScaleMode } from '../state/workspace';
 import { alertList, engine } from './alertsRuntime';
-import { alertDraft, controllers, data, dialog, goWatchlist, openIndicatorSettings, openSearch, setPanelInterval, syncCrosshair, syncRange, toast, useProviderStatus, useSymbol } from './store';
+import { alertDraft, controllers, data, dialog, goWatchlist, openIndicatorSettings, openSearch, openSideTab, setPanelInterval, sideTab, syncCrosshair, syncRange, toast, useProviderStatus, useSymbol } from './store';
 import { FeedBadge, MenuItem, PbLogo, Popover, usePopover } from './ui';
 import { BRAND } from '../brand';
 import { activeTool, DrawingLayer, drawingsTick, managers } from './drawingsHook';
@@ -288,6 +288,15 @@ export function ChartPanel({ panel, single }: { panel: PanelState; single: boole
           <Bell size={16} />
           <span class="hide-sm">Alert</span>
         </button>
+        {sym?.provider === 'india' && sym.exchange !== 'GIFT' ? (
+          <button
+            class={`pill${sideTab.value === 'oi' ? ' on' : ''}`}
+            onClick={() => openSideTab('oi')}
+            title="Open Interest (OI & OI Change)">
+            <Activity size={16} />
+            <span class="hide-sm">OI</span>
+          </button>
+        ) : null}
         <span class="spacer" />
         {cs.showSessionBadge ? <FeedBadge status={status} onClick={needsIndiaLogin || sym?.provider === 'india' ? () => (dialog.value = 'connect') : undefined} /> : null}
         <button class="ibtn" onClick={moreMenu.toggle} aria-label="Chart settings">

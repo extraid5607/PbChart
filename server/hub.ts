@@ -5,7 +5,7 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createHash } from 'node:crypto';
-import { HUB_WS_PATH, type BrokerInfo, type CandlesResponse, type ConnectedInfo, type HubFeedState, type HubSymbol, type QuoteResponse, type SessionInfo } from '../shared/protocol';
+import { HUB_WS_PATH, type BrokerInfo, type CandlesResponse, type ConnectedInfo, type HubFeedState, type HubSymbol, type OpenInterestSnapshot, type QuoteResponse, type SessionInfo } from '../shared/protocol';
 import { AngelRest } from './angel/rest';
 import { AngelCandleBackend, CandleService, type TokenSource } from './angel/candles';
 import { InstrumentMaster, SYM_RE, type InstrumentRecord } from './angel/instruments';
@@ -107,6 +107,7 @@ export class Hub implements ClientHost {
   private readonly wss: WebSocketServer;
   private readonly perIp: ConcurrencyLimiter;
   private readonly quotes: TtlLru<QuoteResponse>;
+  private readonly oiSnapshots: TtlLru<OpenInterestSnapshot>;
   private timers: NodeJS.Timeout[] = [];
   private lastMarketOpen: boolean;
   private closed = false;
@@ -141,6 +142,7 @@ export class Hub implements ClientHost {
     this.connectAccountLimit = new WindowLimiter(cfg.limits.connectPerAccount10Min, 10 * 60_000, this.now);
     this.perIp = new ConcurrencyLimiter(cfg.limits.socketsPerIp);
     this.quotes = new TtlLru<QuoteResponse>(500, this.now);
+    this.oiSnapshots = new TtlLru<OpenInterestSnapshot>(100, this.now);
     this.lastMarketOpen = isMarketOpen(this.now());
     this.freeMaster = new FreeSymbolMaster(this.master);
     this.yahooCandles = new YahooCandleBackend(this.fetchImpl, this.now);
@@ -319,6 +321,40 @@ export class Hub implements ClientHost {
         throw new HttpError(503, 'error', 'Broker session is being renewed — retry in a moment.');
       }
       throw new HttpError(502, 'upstream_unavailable', 'The broker did not return a quote.');
+    }
+  }
+
+  async openInterest(id: Identity, sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
+    if (expiry !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
+      throw new HttpError(400, 'bad_query', 'expiry must be YYYY-MM-DD');
+    }
+    const personal = this.personalOf(id);
+    if (!personal) {
+      throw new HttpError(400, 'broker_required', 'Option Chain Open Interest requires a connected Upstox or Groww broker account.');
+    }
+    if (!personal.link.openInterest) {
+      throw new HttpError(400, 'oi_unsupported', `Open Interest option chain is supported with Upstox (free Analytics Token) or Groww. Connected broker (${personal.link.broker}) does not expose full chain OI here.`);
+    }
+    const rec = this.resolveSym(sym, personal);
+    const key = `${personal.id}|${rec.id}|${expiry ?? 'nearest'}`;
+    const hit = this.oiSnapshots.get(key);
+    if (hit) return hit;
+    try {
+      const snap = await personal.link.openInterest(rec, expiry);
+      this.oiSnapshots.set(key, snap, 5_000);
+      return snap;
+    } catch (e) {
+      if (e instanceof BrokerError) {
+        if (e.kind === 'auth') {
+          personal.invalidate('oi auth failure');
+          throw new HttpError(401, 'login_required', 'Your broker login ended. Connect again.');
+        }
+        if (e.kind === 'bad_request') {
+          throw new HttpError(400, 'oi_unavailable', e.message);
+        }
+      }
+      this.log.warn('openInterest failed', { sym, expiry, err: safeText(e, 120) });
+      throw new HttpError(502, 'upstream_unavailable', e instanceof Error ? safeText(e.message, 120) : 'Option chain data is currently unavailable.');
     }
   }
 

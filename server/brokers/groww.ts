@@ -13,7 +13,7 @@
 // Response shapes the SDKs do not show (candle rows, index prices) are read defensively; anything unrecognised is an error.
 
 import { createHash } from 'node:crypto';
-import type { BrokerInfo, CandleRow } from '../../shared/protocol';
+import type { BrokerInfo, CandleRow, OpenInterestSnapshot } from '../../shared/protocol';
 import type { InstrumentRecord } from '../angel/instruments';
 import { convertRows } from '../angel/aggregate';
 import { TokenBucket } from '../util/bucket';
@@ -25,6 +25,7 @@ import { checkCandleTimes } from './guard';
 import { GrowwPoller } from './growwPoll';
 import { callJson, detailOf, fetchBytes } from './http';
 import { candleList, candleRow } from './kotak';
+import { buildOpenInterestSnapshot, normalizeExpiryDate, sortUpcomingExpiries } from './oi';
 import { ListMaster, SEG, canonicalIndexTicker, makeRecord } from './symbols';
 import type { BrokerDef, BrokerLink, CandleBackend, ConnectContext } from './types';
 
@@ -317,6 +318,31 @@ export const growwBroker: BrokerDef = {
 
     let link: BrokerLink;
     const candles = new GrowwCandles(ctx, get, bucket, (why) => link.onInvalid?.(why));
+    const expiryCache = new Map<string, { at: number; expiries: string[] }>();
+    const oiBaseline = new Map<string, Map<number, { ce: number; pe: number }>>();
+    const EXPIRY_CACHE_MS = 5 * 60_000;
+
+    const loadExpiries = async (rec: InstrumentRecord): Promise<string[]> => {
+      const cacheKey = `${rec.exchange}:${rec.ticker}`;
+      const now = ctx.now();
+      const cached = expiryCache.get(cacheKey);
+      if (cached && now - cached.at < EXPIRY_CACHE_MS) return cached.expiries;
+      await bucket.take();
+      const q = new URLSearchParams({ exchange: rec.exchange, underlying_symbol: rec.ticker });
+      const j = (await get(`/v1/historical/expiries?${q.toString()}`, 'Groww option expiries')) as {
+        payload?: { expiries?: unknown[] };
+        expiries?: unknown[];
+      } | null;
+      const rawList = Array.isArray(j?.payload?.expiries) ? j.payload.expiries : Array.isArray(j?.expiries) ? j.expiries : [];
+      const sorted = sortUpcomingExpiries(
+        rawList.map((v) => normalizeExpiryDate(v)).filter((x): x is string => x !== null),
+        now,
+      );
+      if (sorted.length === 0) throw new BrokerError(`No option expiries found for ${rec.ticker}.`, 'bad_request');
+      expiryCache.set(cacheKey, { at: now, expiries: sorted });
+      return sorted;
+    };
+
     link = {
       broker: 'groww',
       label: 'Groww · API key',
@@ -330,6 +356,85 @@ export const growwBroker: BrokerDef = {
         const v = (await ltpRaw([key])).get(key);
         if (v === undefined) throw new BrokerError('Groww returned no price for that symbol.', 'bad_request');
         return v;
+      },
+      async openInterest(rec, requestedExpiry): Promise<OpenInterestSnapshot> {
+        const expiries = await loadExpiries(rec);
+        const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
+        await bucket.take();
+        const path = `/v1/option-chain/exchange/${encodeURIComponent(rec.exchange)}/underlying/${encodeURIComponent(rec.ticker)}?expiry_date=${encodeURIComponent(targetExpiry)}`;
+        const j = (await get(path, 'Groww option chain')) as {
+          payload?: Record<string, unknown>;
+          strikes?: Record<string, unknown>;
+          underlying_ltp?: unknown;
+          underlying_price?: unknown;
+        } | null;
+        const payload = (j?.payload && typeof j.payload === 'object' ? j.payload : j) as Record<string, unknown> | null;
+        const strikesMap = payload?.strikes as Record<string, Record<string, Record<string, unknown> | undefined> | undefined> | undefined;
+        if (!strikesMap || typeof strikesMap !== 'object') {
+          throw new BrokerError(`Groww returned no option chain data for ${rec.ticker}.`, 'bad_request');
+        }
+        const spotRaw = Number(payload?.underlying_ltp ?? payload?.underlying_price ?? 0);
+        const spot = Number.isFinite(spotRaw) && spotRaw > 0 ? spotRaw : 0;
+
+        const baseKey = `${rec.id}|${targetExpiry}`;
+        let base = oiBaseline.get(baseKey);
+        if (!base) {
+          base = new Map();
+          oiBaseline.set(baseKey, base);
+        }
+
+        const num = (v: unknown): number => {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : 0;
+        };
+        const chgOf = (leg: Record<string, unknown> | undefined, oi: number, strike: number, side: 'ce' | 'pe'): number => {
+          if (!leg) return 0;
+          const direct = leg.open_interest_change ?? leg.oi_change;
+          if (direct !== undefined && direct !== null && Number.isFinite(Number(direct))) return Number(direct);
+          const prev = leg.prev_open_interest ?? leg.prev_oi;
+          if (prev !== undefined && prev !== null && Number.isFinite(Number(prev))) return oi - Number(prev);
+          // When Groww omits prev_oi / oi_change, track changes from first observation in this session
+          const prevEntry = base!.get(strike);
+          if (!prevEntry) {
+            base!.set(strike, { ce: side === 'ce' ? oi : 0, pe: side === 'pe' ? oi : 0 });
+            return 0;
+          }
+          if (side === 'ce' && prevEntry.ce === 0 && oi > 0) prevEntry.ce = oi;
+          if (side === 'pe' && prevEntry.pe === 0 && oi > 0) prevEntry.pe = oi;
+          return oi - prevEntry[side];
+        };
+
+        const strikes = [];
+        for (const [k, row] of Object.entries(strikesMap)) {
+          const strike = Number(k);
+          if (!Number.isFinite(strike) || strike <= 0 || !row) continue;
+          const ce = row.CE;
+          const pe = row.PE;
+          const ceOi = Math.max(0, num(ce?.open_interest ?? ce?.oi));
+          const peOi = Math.max(0, num(pe?.open_interest ?? pe?.oi));
+          const ceOiChg = chgOf(ce, ceOi, strike, 'ce');
+          const peOiChg = chgOf(pe, peOi, strike, 'pe');
+          strikes.push({
+            strike,
+            ceOi,
+            ceOiChg,
+            ceLtp: Math.max(0, num(ce?.ltp)),
+            ceVol: Math.max(0, num(ce?.volume)),
+            peOi,
+            peOiChg,
+            peLtp: Math.max(0, num(pe?.ltp)),
+            peVol: Math.max(0, num(pe?.volume)),
+          });
+        }
+        return buildOpenInterestSnapshot({
+          sym: rec.id,
+          broker: 'groww',
+          expiry: targetExpiry,
+          expiries: expiries.includes(targetExpiry) ? expiries : sortUpcomingExpiries([targetExpiry, ...expiries], ctx.now()),
+          spot,
+          strikes,
+          updatedAt: ctx.now(),
+        });
       },
       makeUpstream: (events) =>
         new GrowwPoller({

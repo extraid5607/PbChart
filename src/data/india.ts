@@ -2,7 +2,7 @@
 // (browsers cannot set the HTTP headers Angel One's WebSocket requires). Wire format: shared/protocol.ts.
 // Live bars are built from ticks locally (LiveBar) and reconciled against the hub's REST candles by the DataHub.
 
-import type { BrokerInfo, ClientMsg, ConnectedInfo, HubSymbol, ServerMsg, SessionInfo, CandlesResponse, CandleRow } from '../../shared/protocol';
+import type { BrokerInfo, ClientMsg, ConnectedInfo, HubSymbol, OpenInterestSnapshot, ServerMsg, SessionInfo, CandlesResponse, CandleRow } from '../../shared/protocol';
 import type {
   BarUpdate,
   Candle,
@@ -233,6 +233,36 @@ export class HubClient {
     }
     await this.refreshSession();
     this.socket.forceReconnect();
+  }
+
+  /** Option Chain Open Interest snapshot for an Indian underlying (Upstox or Groww connected). */
+  async openInterest(sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
+    const q = new URLSearchParams({ sym });
+    if (expiry) q.set('expiry', expiry);
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 20_000);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.base}/api/in/oi?${q.toString()}`, {
+        credentials: this.base ? 'include' : 'same-origin',
+        signal: ac.signal,
+      });
+    } catch {
+      throw new ConnectError('Could not reach the ZeroTerminal server. Check your connection and try again.', 'network', 0);
+    } finally {
+      clearTimeout(t);
+    }
+    if (!res.ok) {
+      let body: { error?: string; message?: string } = {};
+      try {
+        body = (await res.json()) as typeof body;
+      } catch {
+        /* non-JSON */
+      }
+      if (body.error === 'login_required') void this.refreshSession();
+      throw new ConnectError(body.message ?? `Option chain error (${res.status}).`, body.error ?? 'error', res.status);
+    }
+    return (await res.json()) as OpenInterestSnapshot;
   }
 
   subscribeTicks(sym: string, cb: (t: IndiaTick) => void): Unsubscribe {
@@ -549,6 +579,10 @@ export class IndiaProvider implements MarketProvider {
 
   subscribeDepth(sym: SymbolInfo, cb: (d: DepthSnapshot) => void): Unsubscribe {
     return this.client.subscribeDepth(sym.id, cb);
+  }
+
+  openInterest(sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
+    return this.client.openInterest(sym, expiry);
   }
 
   private startStatusTimer(): void {

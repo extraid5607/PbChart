@@ -12,7 +12,7 @@ export const data = createAppData();
 
 // ---------------------------------------------------------------- UI signals
 
-export type SideTab = 'watch' | 'alerts' | 'settings';
+export type SideTab = 'watch' | 'oi' | 'alerts' | 'settings';
 export const sideTab = signal<SideTab | null>('watch');
 
 export type DialogId = null | 'search' | 'indicators' | 'indicatorSettings' | 'about' | 'alert' | 'layout' | 'ai' | 'connect' | 'chartSettings';
@@ -213,14 +213,16 @@ export function initSmartHistory(): () => void {
       skipNextPop = false;
       return;
     }
-    const target = (e.state as { pbNav?: NavMark } | null)?.pbNav ?? 'watch';
+    const st = (e.state as { pbNav?: NavMark; tab?: SideTab } | null) ?? null;
+    const target = st?.pbNav ?? 'watch';
     if (dialog.peek() !== null) {
       dialog.value = null;
     }
     if (target === 'chart') {
       sideTab.value = null;
     } else if (target === 'tab') {
-      if (sideTab.peek() === null || sideTab.peek() === 'watch') sideTab.value = 'alerts';
+      const nextTab = st?.tab && st.tab !== 'watch' ? st.tab : 'alerts';
+      if (sideTab.peek() === null || sideTab.peek() === 'watch') sideTab.value = nextTab;
     } else {
       sideTab.value = 'watch';
     }
@@ -257,8 +259,8 @@ export function openSideTab(tab: SideTab): void {
   if (window.innerWidth <= 820) {
     const cur = navMark();
     try {
-      if (cur === 'chart' || cur === 'tab') window.history.replaceState({ pbNav: 'tab' }, '');
-      else window.history.pushState({ pbNav: 'tab' }, '');
+      if (cur === 'chart' || cur === 'tab') window.history.replaceState({ pbNav: 'tab', tab }, '');
+      else window.history.pushState({ pbNav: 'tab', tab }, '');
     } catch {
       /* ignore */
     }

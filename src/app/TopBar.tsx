@@ -1,4 +1,4 @@
-import { Bell, Download, Info, LayoutGrid, Link2, Maximize2, Moon, PanelRight, Search, Settings, Sparkles, Sun } from 'lucide-preact';
+import { Activity, Bell, Download, Info, LayoutGrid, Link2, Maximize2, Moon, PanelRight, Search, Settings, Sparkles, Sun } from 'lucide-preact';
 import { LAYOUTS, activePanel, patchWorkspace, setLayout, workspace, type LayoutId, type SyncState } from '../state/workspace';
 import { BRAND } from '../brand';
 import { alertList } from './alertsRuntime';
@@ -70,6 +70,10 @@ export function TopBar() {
           </MenuItem>
         ))}
       </Popover>
+      <button class={`pill${sideTab.value === 'oi' ? ' on' : ''}`} onClick={() => (sideTab.value === 'oi' ? (typeof window !== 'undefined' && window.innerWidth <= 820 ? goWatchlist() : (sideTab.value = null)) : openSideTab('oi'))} aria-label="Open Interest" title="Indian Index Option Chain Open Interest">
+        <Activity size={16} />
+        <span class="hide-md">OI</span>
+      </button>
       <button class="pill" onClick={() => openStudio()} aria-label="AI indicator studio" title="AI indicator studio — build your own indicator">
         <Sparkles size={16} />
         <span class="hide-md">AI Studio</span>

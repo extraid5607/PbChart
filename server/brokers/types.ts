@@ -4,7 +4,7 @@
 //   3. streams ticks (UpstreamLike — the hub does reference counting and fan-out).
 // Nothing here knows about Angel One; the Angel adapter is just one more implementation.
 
-import type { BrokerId, BrokerInfo, CandleRow, HubSymbol } from '../../shared/protocol';
+import type { BrokerId, BrokerInfo, CandleRow, HubSymbol, OpenInterestSnapshot } from '../../shared/protocol';
 import type { HubConfig } from '../config';
 import type { UpstreamEvents, UpstreamState } from '../angel/ws';
 import type { InstrumentRecord } from '../angel/instruments';
@@ -58,6 +58,8 @@ export interface BrokerLink {
   readonly candles: CandleBackend;
   /** latest traded price of one symbol (REST) — used by /quote and as the independent reference price */
   ltp(rec: InstrumentRecord): Promise<number>;
+  /** optional option-chain Open Interest summary + strike ladder for indices & F&O underlyings */
+  openInterest?(rec: InstrumentRecord, expiry?: string): Promise<OpenInterestSnapshot>;
   makeUpstream(events: UpstreamEvents): UpstreamLike;
   /** UNIX ms when the broker says this login ends, if it says */
   readonly expiresAt?: number;

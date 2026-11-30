@@ -7,7 +7,7 @@
 // Written from Upstox's docs and the official upstox-js-sdk source. NEVER run against a live account from here — see `caveats`.
 
 import { gunzipSync } from 'node:zlib';
-import type { BrokerInfo } from '../../shared/protocol';
+import type { BrokerInfo, OpenInterestSnapshot } from '../../shared/protocol';
 import type { InstrumentRecord } from '../angel/instruments';
 import { convertRows } from '../angel/aggregate';
 import { TokenBucket } from '../util/bucket';
@@ -16,6 +16,7 @@ import { DAY_SEC, formatIstMinute, istMidnight } from '../util/time';
 import { BrokerError } from './errors';
 import { callJson, fetchBytes } from './http';
 import { JsonArrayScanner } from './jsonstream';
+import { buildOpenInterestSnapshot, normalizeExpiryDate, sortUpcomingExpiries } from './oi';
 import { guardEvents } from './priceguard';
 import { ListMaster, SEG, canonicalIndexTicker, makeRecord, recordByToken } from './symbols';
 import type { BrokerDef, BrokerLink, CandleBackend, ConnectContext } from './types';
@@ -294,6 +295,27 @@ export const upstoxBroker: BrokerDef = {
     };
 
     const byToken = recordByToken(master);
+    const expiryCache = new Map<string, { at: number; expiries: string[] }>();
+    const EXPIRY_CACHE_MS = 5 * 60_000;
+
+    const loadExpiries = async (instrumentKey: string): Promise<string[]> => {
+      const cached = expiryCache.get(instrumentKey);
+      const now = ctx.now();
+      if (cached && now - cached.at < EXPIRY_CACHE_MS) return cached.expiries;
+      await ltpBucket.take();
+      const j = (await rest(`/v2/option/contract?instrument_key=${encodeURIComponent(instrumentKey)}`, 'Upstox option contracts')) as {
+        data?: Array<{ expiry?: unknown }>;
+      } | null;
+      const rows = Array.isArray(j?.data) ? j.data : [];
+      const sorted = sortUpcomingExpiries(
+        rows.map((r) => normalizeExpiryDate(r?.expiry)).filter((x): x is string => x !== null),
+        now,
+      );
+      if (sorted.length === 0) throw new BrokerError(`No active option contracts found for ${instrumentKey}.`, 'bad_request');
+      expiryCache.set(instrumentKey, { at: now, expiries: sorted });
+      return sorted;
+    };
+
     link = {
       broker: 'upstox',
       label: 'Upstox · market data',
@@ -304,6 +326,70 @@ export const upstoxBroker: BrokerDef = {
       async ltp(rec) {
         await ltpBucket.take();
         return priceOf(await rest(`/v3/market-quote/ltp?instrument_key=${encodeURIComponent(rec.token)}`, 'Upstox price'));
+      },
+      async openInterest(rec, requestedExpiry): Promise<OpenInterestSnapshot> {
+        const expiries = await loadExpiries(rec.token);
+        const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
+        await ltpBucket.take();
+        const q = new URLSearchParams({ instrument_key: rec.token, expiry_date: targetExpiry });
+        const j = (await rest(`/v2/option/chain?${q.toString()}`, 'Upstox option chain')) as {
+          data?: Array<{
+            expiry?: unknown;
+            strike_price?: unknown;
+            underlying_spot_price?: unknown;
+            call_options?: { market_data?: Record<string, unknown> };
+            put_options?: { market_data?: Record<string, unknown> };
+          }>;
+        } | null;
+        const rows = Array.isArray(j?.data) ? j.data : [];
+        if (rows.length === 0) throw new BrokerError(`Upstox returned no option chain data for ${rec.ticker}.`, 'bad_request');
+
+        let spot = 0;
+        const legOf = (md: Record<string, unknown> | undefined) => {
+          const oi = Number(md?.oi);
+          const prev = md?.prev_oi;
+          const prevNum = prev === null || prev === undefined ? NaN : Number(prev);
+          const validOi = Number.isFinite(oi) && oi >= 0 ? oi : 0;
+          const oiChg = Number.isFinite(prevNum) && prevNum >= 0 ? validOi - prevNum : 0;
+          const ltp = Number(md?.ltp);
+          const volume = Number(md?.volume);
+          return {
+            oi: validOi,
+            oiChg,
+            ltp: Number.isFinite(ltp) && ltp >= 0 ? ltp : 0,
+            volume: Number.isFinite(volume) && volume >= 0 ? volume : 0,
+          };
+        };
+
+        const strikes = [];
+        for (const r of rows) {
+          const strike = Number(r?.strike_price);
+          if (!Number.isFinite(strike) || strike <= 0) continue;
+          const s = Number(r?.underlying_spot_price);
+          if (spot <= 0 && Number.isFinite(s) && s > 0) spot = s;
+          const ce = legOf(r?.call_options?.market_data);
+          const pe = legOf(r?.put_options?.market_data);
+          strikes.push({
+            strike,
+            ceOi: ce.oi,
+            ceOiChg: ce.oiChg,
+            ceLtp: ce.ltp,
+            ceVol: ce.volume,
+            peOi: pe.oi,
+            peOiChg: pe.oiChg,
+            peLtp: pe.ltp,
+            peVol: pe.volume,
+          });
+        }
+        return buildOpenInterestSnapshot({
+          sym: rec.id,
+          broker: 'upstox',
+          expiry: targetExpiry,
+          expiries: expiries.includes(targetExpiry) ? expiries : sortUpcomingExpiries([targetExpiry, ...expiries], ctx.now()),
+          spot,
+          strikes,
+          updatedAt: ctx.now(),
+        });
       },
       makeUpstream: (events) =>
         new UpstoxStream({

@@ -10,6 +10,7 @@ import type { Quote } from '../types';
 import { createWatchlist, defaultWorkspace, deleteWatchlist, FONT_OPTIONS, mutate, patchWorkspace, renameWatchlist, reorderWatch, selectWatchlist, toggleWatch, updatePanel, workspace, type FontId, type SyncState } from '../state/workspace';
 import { alertList, engine, firedLog } from './alertsRuntime';
 import { alertDraft, data, dialog, goWatchlist, installPrompt, openChart, openSearch, setPanelSymbol, sideTab, triggerInstall, useProviderStatus, useSymbol } from './store';
+import { OpenInterestPanel } from './OpenInterest';
 import { FeedBadge, MenuItem, Popover, usePopover } from './ui';
 
 // ------------------------------------------------------------------ watchlist
@@ -484,17 +485,17 @@ export function Sidebar() {
   void Bell;
   return (
     <aside class={`side${tab ? '' : ' closed'}`} aria-label="Side panel">
-      {tab === 'alerts' || tab === 'settings' ? (
+      {tab === 'oi' || tab === 'alerts' || tab === 'settings' ? (
         <div style="display:flex;align-items:center;padding:8px 10px 8px 12px;border-bottom:1px solid var(--border);gap:8px">
           <span class="menu-title" style="padding:0;flex:1">
-            {tab === 'alerts' ? 'Alerts' : 'Settings'}
+            {tab === 'oi' ? 'Open Interest' : tab === 'alerts' ? 'Alerts' : 'Settings'}
           </span>
           <button class="ibtn" aria-label="Close panel" title="Close panel" onClick={() => (typeof window !== 'undefined' && window.innerWidth <= 820 ? goWatchlist() : (sideTab.value = null))}>
             <X size={15} />
           </button>
         </div>
       ) : null}
-      <div class="side-body">{tab === 'watch' ? <Watchlist /> : tab === 'alerts' ? <AlertsPanel /> : tab === 'settings' ? <SettingsPanel /> : null}</div>
+      <div class="side-body">{tab === 'watch' ? <Watchlist /> : tab === 'oi' ? <OpenInterestPanel /> : tab === 'alerts' ? <AlertsPanel /> : tab === 'settings' ? <SettingsPanel /> : null}</div>
       <span style="display:none">
         <Eye size={1} />
       </span>

@@ -122,6 +122,35 @@ export interface QuoteResponse {
   prevClose?: number;
 }
 
+export interface OptionChainStrike {
+  strike: number;
+  ceOi: number;
+  peOi: number;
+  ceOiChg: number;
+  peOiChg: number;
+  ceLtp?: number;
+  peLtp?: number;
+  ceVol?: number;
+  peVol?: number;
+}
+
+export interface OpenInterestSnapshot {
+  sym: string;
+  broker: BrokerId;
+  expiry: string;
+  expiries: string[];
+  spot: number;
+  totalCeOi: number;
+  totalPeOi: number;
+  totalOi: number;
+  totalCeOiChg: number;
+  totalPeOiChg: number;
+  pcr: number;
+  maxPain: number;
+  updatedAt: number;
+  strikes: OptionChainStrike[];
+}
+
 // ---- client -> server (WebSocket /ws) ----
 export type ClientMsg =
   | { op: 'sub'; id: string; sym: string; mode: 'ltp' | 'quote' | 'depth' }

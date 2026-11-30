@@ -1,6 +1,6 @@
 import { effect, signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
-import { Bell, CandlestickChart, List, PenLine, Settings } from 'lucide-preact';
+import { Activity, Bell, CandlestickChart, List, PenLine, Settings } from 'lucide-preact';
 import { BRAND } from '../brand';
 import { formatPct, formatPrice } from '../chart/format';
 import { activePanel, workspace } from '../state/workspace';
@@ -145,6 +145,10 @@ export function App() {
         <button class={mobileDraw.value ? 'on' : ''} onClick={() => (openChart(), (mobileDraw.value = !mobileDraw.value))}>
           <PenLine size={20} />
           Draw
+        </button>
+        <button class={tab === 'oi' ? 'on' : ''} onClick={() => ((mobileDraw.value = false), openSideTab('oi'))}>
+          <Activity size={20} />
+          OI
         </button>
         <button class={tab === 'alerts' ? 'on' : ''} onClick={() => ((mobileDraw.value = false), openSideTab('alerts'))}>
           <Bell size={20} />

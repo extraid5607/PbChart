@@ -219,6 +219,15 @@ export function createApp(hub: Hub): express.Express {
     res.json(await hub.quote(hub.identityFromHeaders(req.headers.cookie), sym));
   });
 
+  api.get('/oi', async (req, res) => {
+    noStore(res);
+    const sym = req.query.sym;
+    const expiry = req.query.expiry;
+    if (typeof sym !== 'string') throw new HttpError(400, 'bad_query', 'sym is required');
+    if (expiry !== undefined && typeof expiry !== 'string') throw new HttpError(400, 'bad_query', 'expiry must be YYYY-MM-DD');
+    res.json(await hub.openInterest(hub.identityFromHeaders(req.headers.cookie), sym, expiry));
+  });
+
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Unknown API route.')));
 
   // ---- Forex public endpoints (Swissquote live BBO + Yahoo candles)
