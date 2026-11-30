@@ -200,9 +200,9 @@ export function OpenInterestPanel() {
 
       {needsBroker && (
         <div class="oi-notice">
-          <div class="oi-notice-t">Connect Upstox or Groww for live Option Chain OI</div>
+          <div class="oi-notice-t">Connect your Indian broker for live Option Chain OI</div>
           <p class="oi-notice-p">{err?.message}</p>
-          <p class="oi-notice-p muted">Public NSE option chain endpoints block automated servers; Upstox provides a free read-only Analytics Token that includes full strike-by-strike OI and OI Change.</p>
+          <p class="oi-notice-p muted">Supports Angel One, Kotak Neo, Upstox, and Groww. Connect any of them once to view live Strike OI, OI Change, Total OI, PCR, and Max Pain.</p>
           <button class="pill primary" onClick={() => (dialog.value = 'connect')}>
             <Plug size={14} /> Connect broker
           </button>

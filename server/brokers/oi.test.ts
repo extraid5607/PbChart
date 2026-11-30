@@ -8,8 +8,11 @@ import { loadConfig } from '../config';
 import { HttpError } from '../hub';
 import { createHub, type RunningHub } from '../index';
 import { silentLogger } from '../util/log';
+import { InstrumentMaster } from '../angel/instruments';
 import { buildOpenInterestSnapshot, computeMaxPain, sortUpcomingExpiries } from './oi';
+import { angelBroker } from './angel';
 import { growwBroker } from './groww';
+import { kotakBroker, parseKotakFoCsv } from './kotak';
 import { ListMaster } from './symbols';
 import { MasterCache, type ConnectContext } from './types';
 import { upstoxBroker } from './upstox';
@@ -175,6 +178,129 @@ describe('Groww openInterest', () => {
     expect(s2.totalPeOi).toBe(425000);
     expect(s2.totalCeOiChg).toBe(40000);
     expect(s2.totalPeOiChg).toBe(25000);
+    link.close();
+  });
+});
+
+describe('Angel One openInterest', () => {
+  it('indexes OPTIDX options (strike / 100) and fetches OI via FULL quote mode', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'zt-angel-oi-'));
+    try {
+      const rows = [
+        { token: '99926000', symbol: 'Nifty 50', name: 'NIFTY', exch_seg: 'NSE', instrumenttype: 'AMXIDX', tick_size: '-1', lotsize: '1' },
+        { token: '58001', symbol: 'NIFTY03DEC2624500CE', name: 'NIFTY', expiry: '03DEC2026', strike: '2450000.000000', lotsize: '75', instrumenttype: 'OPTIDX', exch_seg: 'NFO', tick_size: '5.0' },
+        { token: '58002', symbol: 'NIFTY03DEC2624500PE', name: 'NIFTY', expiry: '03DEC2026', strike: '2450000.000000', lotsize: '75', instrumenttype: 'OPTIDX', exch_seg: 'NFO', tick_size: '5.0' },
+      ];
+      let pass = 1;
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = String(input);
+        if (url.includes('master.json')) return Response.json(rows);
+        if (url.endsWith('/loginByPassword')) return Response.json({ status: true, data: { jwtToken: 'jwt-1', refreshToken: 'ref-1', feedToken: 'feed-1' } });
+        if (url.endsWith('/getLtpData')) return Response.json({ status: true, data: { ltp: 24512 } });
+        if (url.endsWith('/market/v1/quote/')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { mode: string; exchangeTokens: Record<string, string[]> };
+          expect(body.mode).toBe('FULL');
+          expect(body.exchangeTokens.NFO).toEqual(['58001', '58002']);
+          return Response.json({
+            status: true,
+            data: {
+              fetched: [
+                { symbolToken: '58001', ltp: 115, tradeVolume: 9000, opnInterest: pass === 1 ? 1500000 : 1650000 },
+                { symbolToken: '58002', ltp: 92, tradeVolume: 11000, opnInterest: pass === 1 ? 2100000 : 2050000 },
+              ],
+            },
+          });
+        }
+        return new Response('nope', { status: 404 });
+      }) as typeof fetch;
+
+      const angelMaster = new InstrumentMaster({
+        url: 'https://angel.test/master.json',
+        dataDir: dir,
+        timeoutMs: 3000,
+        refreshMs: 3600_000,
+        fetchImpl,
+      });
+      await angelMaster.start();
+
+      const cfg = loadConfig({ PORT: '0', ANGEL_BASE_URL: 'https://angel.test' } as NodeJS.ProcessEnv);
+      const link = await angelBroker.connect({ apiKey: 'APIKEY123', clientCode: 'A100', pin: '1234', totp: '123456' }, {
+        cfg,
+        log: silentLogger,
+        fetchImpl,
+        now: () => NOW_MS,
+        masters: new MasterCache(() => NOW_MS),
+        angelMaster,
+      });
+      const rec = link.master.resolve('NSE:NIFTY')!;
+      const s1 = await link.openInterest!(rec);
+      expect(s1.broker).toBe('angel');
+      expect(s1.expiry).toBe('2026-12-03');
+      expect(s1.totalCeOi).toBe(1500000);
+      expect(s1.totalPeOi).toBe(2100000);
+
+      pass = 2;
+      const s2 = await link.openInterest!(rec);
+      expect(s2.totalCeOiChg).toBe(150000);
+      expect(s2.totalPeOiChg).toBe(-50000);
+      link.close();
+      angelMaster.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Kotak Neo openInterest', () => {
+  it('parses nse_fo CSV and reads neosymbol option quotes with server OI & OI change', async () => {
+    const cmCsv = ['pSymbol,pSymbolName,pTrdSymbol,pDesc,pGroup,dTickSize', '11536,TCS,TCS-EQ,TCS Ltd,EQ,5'].join('\n');
+    const foCsv = [
+      'pSymbol,pSymbolName,pTrdSymbol,pOptionType,dStrikePrice;,lExpiryDate',
+      '71471,NIFTY,NIFTY03DEC2624500CE,CE,24500.00,2026-12-03',
+      '71472,NIFTY,NIFTY03DEC2624500PE,PE,24500.00,2026-12-03',
+    ].join('\n');
+
+    expect(parseKotakFoCsv(foCsv, 'nse_fo').get('nse_fo:NIFTY')).toHaveLength(2);
+
+    const fetchImpl = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith('/login/1.0/tradeApiLogin')) return Response.json({ data: { token: 'view-tok-12345', sid: 'sid-1' } });
+      if (url.endsWith('/login/1.0/tradeApiValidate')) return Response.json({ data: { token: 'trade-tok-12345', sid: 'sid-2', baseUrl: 'https://kotak.test', feedUrl: 'wss://kotak.test/ws' } });
+      if (url.endsWith('/script-details/1.0/masterscrip/file-paths')) {
+        return Response.json({ data: { filesPaths: ['https://kotak.test/nse_cm.csv', 'https://kotak.test/nse_fo.csv'] } });
+      }
+      if (url.endsWith('/nse_cm.csv')) return new Response(cmCsv);
+      if (url.endsWith('/nse_fo.csv')) return new Response(foCsv);
+      if (url.includes('/quotes/neosymbol/nse_cm|Nifty')) return Response.json([{ ltp: '24520.5' }]);
+      if (url.includes('/quotes/neosymbol/nse_fo|')) {
+        return Response.json([
+          { exchange_token: '71471', ltp: '118.4', open_interest: '4200000', oi_change: '310000', volume: '80000' },
+          { exchange_token: '71472', ltp: '96.1', open_interest: '5100000', oi_change: '620000', volume: '95000' },
+        ]);
+      }
+      return new Response('nope', { status: 404 });
+    }) as typeof fetch;
+
+    const cfg = loadConfig({
+      PORT: '0',
+      KOTAK_SESSION_BASE: 'https://kotak.test',
+      KOTAK_CONFIG_URL: 'https://kotak.test/cfg',
+      KOTAK_FEED_URL: 'wss://kotak.test/ws',
+    } as NodeJS.ProcessEnv);
+
+    const link = await kotakBroker.connect(
+      { consumerKey: 'KOTAKKEY1234', mobile: '9876543210', ucc: 'UCC1', totp: '123456', mpin: '1234' },
+      { cfg, log: silentLogger, fetchImpl, now: () => NOW_MS, masters: new MasterCache(() => NOW_MS), angelMaster: new ListMaster([]) },
+    );
+    const rec = link.master.resolve('NSE:NIFTY')!;
+    const snap = await link.openInterest!(rec);
+    expect(snap.broker).toBe('kotak');
+    expect(snap.expiry).toBe('2026-12-03');
+    expect(snap.spot).toBe(24520.5);
+    expect(snap.totalCeOi).toBe(4200000);
+    expect(snap.totalPeOi).toBe(5100000);
+    expect(snap.totalCeOiChg).toBe(310000);
+    expect(snap.totalPeOiChg).toBe(620000);
     link.close();
   });
 });

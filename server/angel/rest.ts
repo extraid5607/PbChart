@@ -128,4 +128,38 @@ export class AngelRest {
     if (!Number.isFinite(v) || v <= 0) throw new AngelError('no price in ltp response', 'bad_request');
     return v;
   }
+
+  /** Fetch FULL quotes (including opnInterest, tradeVolume, ltp) for up to 50 NFO/BFO tokens per request. */
+  async fullQuotes(
+    t: AngelTokens,
+    exchSeg: string,
+    tokens: readonly string[],
+  ): Promise<Array<{ symbolToken: string; ltp: number; tradeVolume: number; opnInterest: number }>> {
+    const out: Array<{ symbolToken: string; ltp: number; tradeVolume: number; opnInterest: number }> = [];
+    for (let i = 0; i < tokens.length; i += 50) {
+      const chunk = tokens.slice(i, i + 50);
+      const env = await this.call('/rest/secure/angelbroking/market/v1/quote/', 'POST', t.apiKey, t.jwt, {
+        mode: 'FULL',
+        exchangeTokens: { [exchSeg]: chunk },
+      });
+      const fetched = (env.data as { fetched?: unknown } | null)?.fetched;
+      if (!Array.isArray(fetched)) continue;
+      for (const item of fetched) {
+        if (!item || typeof item !== 'object') continue;
+        const o = item as Record<string, unknown>;
+        const symbolToken = typeof o.symbolToken === 'string' ? o.symbolToken : String(o.symbolToken ?? '');
+        if (!symbolToken) continue;
+        const ltp = Number(o.ltp);
+        const tradeVolume = Number(o.tradeVolume);
+        const opnInterest = Number(o.opnInterest);
+        out.push({
+          symbolToken,
+          ltp: Number.isFinite(ltp) && ltp >= 0 ? ltp : 0,
+          tradeVolume: Number.isFinite(tradeVolume) && tradeVolume >= 0 ? tradeVolume : 0,
+          opnInterest: Number.isFinite(opnInterest) && opnInterest >= 0 ? opnInterest : 0,
+        });
+      }
+    }
+    return out;
+  }
 }

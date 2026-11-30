@@ -9,7 +9,7 @@
 // Written from that SDK source and its docstrings. NEVER run against a live Kotak account from here. Response shapes the SDK
 // does not show (candles, quotes, index rows) are parsed defensively; anything unrecognised is an error, never a guessed price.
 
-import type { BrokerInfo, CandleRow } from '../../shared/protocol';
+import type { BrokerInfo, CandleRow, OpenInterestSnapshot } from '../../shared/protocol';
 import type { InstrumentRecord } from '../angel/instruments';
 import { convertRows } from '../angel/aggregate';
 import { totp as makeTotp } from '../totp';
@@ -21,8 +21,9 @@ import { BrokerError } from './errors';
 import { checkCandleTimes } from './guard';
 import { callJson, detailOf, fetchBytes } from './http';
 import { KotakStream, SEG_NAME, isIndexToken } from './kotakStream';
+import { buildOpenInterestSnapshot, normalizeExpiryDate, OptionBaseline, pickAtmContracts, sortUpcomingExpiries, type OptionContract } from './oi';
 import { guardEvents } from './priceguard';
-import { ListMaster, SEG, makeRecord, recordByToken } from './symbols';
+import { canonicalIndexTicker, ListMaster, SEG, makeRecord, recordByToken } from './symbols';
 import type { BrokerDef, BrokerLink, CandleBackend, ConnectContext } from './types';
 
 export const KOTAK_INFO: BrokerInfo = {
@@ -173,6 +174,81 @@ async function loadMaster(ctx: ConnectContext, base: string, consumerKey: string
   if (nse.value.length === 0) throw new BrokerError('Kotak\'s instrument list looked empty.', 'server');
   ctx.log.info('Kotak instruments loaded', { n: list.length });
   return new ListMaster(list);
+}
+
+/** Parse one Kotak F&O CSV (nse_fo or bse_fo) into option contracts indexed by `${seg}:${UNDERLYING}`. */
+export function parseKotakFoCsv(text: string, seg: 'nse_fo' | 'bse_fo', out = new Map<string, OptionContract[]>()): Map<string, OptionContract[]> {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return out;
+  const header = rows[0]!.map((c) => c.trim().replace(/;+$/, '').toLowerCase());
+  const colAny = (...names: string[]): number => {
+    for (const n of names) {
+      const idx = header.indexOf(n);
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
+  const iTok = colAny('psymbol');
+  const iName = colAny('psymbolname');
+  const iTrd = colAny('ptrdsymbol', 'pscriprefkey');
+  const iOpt = colAny('poptiontype');
+  const iStrike = colAny('dstrikeprice');
+  const iExp = colAny('lexpirydate', 'pexpirydate');
+  if (iTok < 0 || iOpt < 0 || iStrike < 0) return out;
+
+  for (let n = 1; n < rows.length; n++) {
+    const r = rows[n]!;
+    const opt = (r[iOpt] ?? '').trim().toUpperCase();
+    if (opt !== 'CE' && opt !== 'PE') continue;
+    const token = (r[iTok] ?? '').trim();
+    if (!token) continue;
+    const rawStrike = Number(r[iStrike]);
+    const strike = Number.isFinite(rawStrike) && rawStrike > 0 ? (rawStrike >= 500_000 ? rawStrike / 100 : rawStrike) : 0;
+    if (strike <= 0) continue;
+
+    const trd = iTrd >= 0 ? (r[iTrd] ?? '').trim() : '';
+    let expiry = iExp >= 0 ? normalizeExpiryDate(Number.isFinite(Number(r[iExp])) && /^\d+$/.test((r[iExp] ?? '').trim()) ? Number(r[iExp]) : r[iExp]) : null;
+    if (!expiry && trd) {
+      const m = /(\d{2}[A-Z]{3}\d{2,4})/i.exec(trd);
+      if (m) expiry = normalizeExpiryDate(m[1]);
+    }
+    if (!expiry) continue;
+
+    const rawUnderlying = (iName >= 0 ? (r[iName] ?? '').trim() : '') || trd.replace(/\d.*/, '');
+    const underlying = (canonicalIndexTicker(rawUnderlying) ?? rawUnderlying).toUpperCase().replace(/\s+/g, '');
+    if (!underlying) continue;
+
+    const k = `${seg}:${underlying}`;
+    let arr = out.get(k);
+    if (!arr) {
+      arr = [];
+      out.set(k, arr);
+    }
+    arr.push({ token, exchSeg: seg, underlying, expiry, strike, opt });
+  }
+  return out;
+}
+
+async function loadFoContracts(ctx: ConnectContext, base: string, consumerKey: string): Promise<Map<string, OptionContract[]>> {
+  const timeoutMs = Math.max(ctx.cfg.timing.instrumentTimeoutMs, 30_000);
+  const idx = await callJson(ctx.fetchImpl, `${base}/script-details/1.0/masterscrip/file-paths`, {
+    headers: { Authorization: consumerKey },
+    timeoutMs: ctx.cfg.timing.restTimeoutMs,
+    what: 'Kotak F&O instrument list',
+  });
+  const paths = (idx as { data?: { filesPaths?: unknown } } | null)?.data?.filesPaths;
+  if (!Array.isArray(paths)) throw new BrokerError('Kotak did not list its F&O instrument files.', 'server');
+  const map = new Map<string, OptionContract[]>();
+  const load = async (seg: 'nse_fo' | 'bse_fo') => {
+    const url = paths.find((p): p is string => typeof p === 'string' && p.toLowerCase().includes(seg));
+    if (!url) return;
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return;
+    const bytes = await fetchBytes(ctx.fetchImpl, u.toString(), { timeoutMs, what: `Kotak ${seg} instrument file`, maxBytes: 80 * 1024 * 1024 });
+    parseKotakFoCsv(bytes.toString('utf8'), seg, map);
+  };
+  await Promise.allSettled([load('nse_fo'), load('bse_fo')]);
+  return map;
 }
 
 // ------------------------------------------------------------------------------------------------ candles
@@ -445,6 +521,7 @@ export const kotakBroker: BrokerDef = {
     const candles = new KotakCandles(ctx, () => base, consumerKey, (why) => link.onInvalid?.(why));
     const quoteBucket = new TokenBucket(ctx.cfg.rps, ctx.cfg.burst, ctx.now);
     const byToken = recordByToken(master);
+    const baseline = new OptionBaseline();
     link = {
       broker: 'kotak',
       label: `Kotak Neo · ${ucc}`,
@@ -460,6 +537,99 @@ export const kotakBroker: BrokerDef = {
         const v = findLtp(j);
         if (v === undefined) throw new BrokerError(`Kotak price: ${safeText(detailOf(j) || 'unrecognised response', 120)}`, 'bad_request');
         return v;
+      },
+      async openInterest(rec, requestedExpiry): Promise<OpenInterestSnapshot> {
+        const foMap = await ctx.masters.get('kotak:fo-options', 12 * 3_600_000, () => loadFoContracts(ctx, base, consumerKey));
+        const foSeg = rec.exchange === 'BSE' ? 'bse_fo' : 'nse_fo';
+        const contracts = foMap.get(`${foSeg}:${rec.ticker.toUpperCase()}`) ?? [];
+        const expiries = sortUpcomingExpiries(
+          contracts.map((c) => c.expiry),
+          ctx.now(),
+        );
+        if (expiries.length === 0) throw new BrokerError(`No active Kotak Neo option contracts found for ${rec.ticker}.`, 'bad_request');
+        const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
+        const spot = await link.ltp(rec).catch((e) => {
+          if (e instanceof BrokerError && e.kind === 'auth') throw e;
+          return 0;
+        });
+        const { byStrike, tokens } = pickAtmContracts(contracts, targetExpiry, spot, 24);
+        if (tokens.length === 0) throw new BrokerError(`No option strikes found for ${rec.ticker} (${targetExpiry}).`, 'bad_request');
+
+        const quoteByTok = new Map<string, Record<string, unknown>>();
+        for (let i = 0; i < tokens.length; i += 40) {
+          const chunk = tokens.slice(i, i + 40);
+          await quoteBucket.take();
+          const joined = chunk.map((t) => encodeURIComponent(`${foSeg}|${t}`).replace(/%7C/gi, '|')).join(',');
+          const j = await callJson(ctx.fetchImpl, `${base}/script-details/1.0/quotes/neosymbol/${joined}/all`, {
+            headers: { Authorization: consumerKey },
+            timeoutMs,
+            what: 'Kotak option quotes',
+          });
+          const rows = Array.isArray(j)
+            ? j
+            : Array.isArray((j as { data?: unknown } | null)?.data)
+              ? ((j as { data: unknown[] }).data)
+              : Array.isArray((j as { quotes?: unknown } | null)?.quotes)
+                ? ((j as { quotes: unknown[] }).quotes)
+                : [];
+          for (const item of rows) {
+            if (!item || typeof item !== 'object') continue;
+            const o = item as Record<string, unknown>;
+            const tok = String(o.exchange_token ?? o.instrument_token ?? o.pSymbol ?? o.token ?? '').trim();
+            if (tok) quoteByTok.set(tok, o);
+          }
+        }
+
+        const seriesKey = `${rec.id}|${targetExpiry}`;
+        const num = (v: unknown): number => {
+          const x = Number(v);
+          return Number.isFinite(x) ? x : 0;
+        };
+        const parseLeg = (c: OptionContract | undefined, side: 'ce' | 'pe') => {
+          if (!c) return { oi: 0, chg: 0, ltp: 0, vol: 0 };
+          const o = quoteByTok.get(c.token);
+          if (!o) return { oi: 0, chg: 0, ltp: 0, vol: 0 };
+          const oi = Math.max(0, num(o.open_interest ?? o.oi ?? o.opnInterest));
+          const ltp = Math.max(0, num(o.ltp ?? o.last_traded_price ?? o.last_price));
+          const vol = Math.max(0, num(o.volume ?? o.trade_volume));
+          let chg: number;
+          if (o.oi_change !== undefined && o.oi_change !== null && Number.isFinite(Number(o.oi_change))) {
+            chg = Number(o.oi_change);
+          } else if (o.prev_open_interest !== undefined && o.prev_open_interest !== null && Number.isFinite(Number(o.prev_open_interest))) {
+            chg = oi - Number(o.prev_open_interest);
+          } else if (o.prev_oi !== undefined && o.prev_oi !== null && Number.isFinite(Number(o.prev_oi))) {
+            chg = oi - Number(o.prev_oi);
+          } else {
+            chg = baseline.diff(seriesKey, c.strike, side, oi);
+          }
+          return { oi, chg, ltp, vol };
+        };
+
+        const strikes = [];
+        for (const [strike, pair] of byStrike) {
+          const ce = parseLeg(pair.ce, 'ce');
+          const pe = parseLeg(pair.pe, 'pe');
+          strikes.push({
+            strike,
+            ceOi: ce.oi,
+            ceOiChg: ce.chg,
+            ceLtp: ce.ltp,
+            ceVol: ce.vol,
+            peOi: pe.oi,
+            peOiChg: pe.chg,
+            peLtp: pe.ltp,
+            peVol: pe.vol,
+          });
+        }
+        return buildOpenInterestSnapshot({
+          sym: rec.id,
+          broker: 'kotak',
+          expiry: targetExpiry,
+          expiries: expiries.includes(targetExpiry) ? expiries : sortUpcomingExpiries([targetExpiry, ...expiries], ctx.now()),
+          spot,
+          strikes,
+          updatedAt: ctx.now(),
+        });
       },
       makeUpstream: (events) =>
         new KotakStream({

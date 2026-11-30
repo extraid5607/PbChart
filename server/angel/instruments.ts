@@ -11,7 +11,8 @@ import path from 'node:path';
 import type { HubSymbol } from '../../shared/protocol';
 import { EXCH_SEG_TO_TYPE } from './frames';
 import { safeText, type Logger, silentLogger } from '../util/log';
-import { searchRecords, toHubSymbol } from '../brokers/symbols';
+import { canonicalIndexTicker, searchRecords, toHubSymbol } from '../brokers/symbols';
+import { normalizeExpiryDate, type OptionContract } from '../brokers/oi';
 
 export interface RawScrip {
   token?: string;
@@ -117,6 +118,28 @@ export function classifyRow(r: RawScrip): InstrumentRecord | null {
   return rec;
 }
 
+/** Map one raw master row to a compact option contract if it is an NFO/BFO OPTIDX/OPTSTK row. */
+export function classifyOptionRow(r: RawScrip): OptionContract | null {
+  const token = typeof r.token === 'string' ? r.token.trim() : '';
+  const symbol = typeof r.symbol === 'string' ? r.symbol.trim() : '';
+  const name = typeof r.name === 'string' ? r.name.trim() : '';
+  const seg = typeof r.exch_seg === 'string' ? r.exch_seg.trim().toUpperCase() : '';
+  const itype = typeof r.instrumenttype === 'string' ? r.instrumenttype.trim().toUpperCase() : '';
+  if ((seg !== 'NFO' && seg !== 'BFO') || (itype !== 'OPTIDX' && itype !== 'OPTSTK')) return null;
+  if (!TOKEN_RE.test(token) || !symbol) return null;
+  const optMatch = /(CE|PE)$/i.exec(symbol);
+  if (!optMatch) return null;
+  const strikeRaw = Number(r.strike);
+  const strike = Number.isFinite(strikeRaw) && strikeRaw > 0 ? strikeRaw / 100 : 0;
+  if (strike <= 0) return null;
+  const expiry = normalizeExpiryDate(r.expiry);
+  if (!expiry) return null;
+  const rawUnderlying = (name || symbol).trim();
+  const underlying = (itype === 'OPTIDX' ? canonicalIndexTicker(rawUnderlying) ?? rawUnderlying : rawUnderlying).toUpperCase().replace(/\s+/g, '');
+  if (!underlying) return null;
+  return { token, exchSeg: seg, underlying, expiry, strike, opt: optMatch[1]!.toUpperCase() as 'CE' | 'PE' };
+}
+
 export { toHubSymbol };
 
 export type MasterSource = 'builtin' | 'cache' | 'file' | 'download';
@@ -137,6 +160,7 @@ interface CacheFile {
   src?: string;
   fetchedAt: number;
   rows: RawScrip[];
+  options?: RawScrip[];
 }
 
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
@@ -144,6 +168,7 @@ const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 export class InstrumentMaster {
   private byId = new Map<string, InstrumentRecord>();
   private list: InstrumentRecord[] = [];
+  private optionsByKey = new Map<string, OptionContract[]>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
   source: MasterSource = 'builtin';
@@ -166,18 +191,36 @@ export class InstrumentMaster {
     return path.join(this.opts.dataDir, 'instrument-master.json');
   }
 
-  private setRows(rows: RawScrip[], source: MasterSource): void {
+  private setRows(rows: RawScrip[], source: MasterSource, optionRows?: RawScrip[]): void {
     const byId = new Map<string, InstrumentRecord>();
     const list: InstrumentRecord[] = [];
+    const optionsByKey = new Map<string, OptionContract[]>();
+    const indexOption = (c: OptionContract | null) => {
+      if (!c) return;
+      const k = `${c.exchSeg}:${c.underlying}`;
+      let arr = optionsByKey.get(k);
+      if (!arr) {
+        arr = [];
+        optionsByKey.set(k, arr);
+      }
+      arr.push(c);
+    };
     for (const raw of rows) {
       const rec = classifyRow(raw);
-      if (!rec || byId.has(rec.id)) continue; // first row wins on an id collision
-      byId.set(rec.id, rec);
-      list.push(rec);
+      if (rec && !byId.has(rec.id)) {
+        byId.set(rec.id, rec);
+        list.push(rec);
+      } else if (!optionRows) {
+        indexOption(classifyOptionRow(raw));
+      }
+    }
+    if (optionRows) {
+      for (const raw of optionRows) indexOption(classifyOptionRow(raw));
     }
     if (list.length === 0) throw new Error('no in-scope instruments in master');
     this.byId = byId;
     this.list = list;
+    this.optionsByKey = optionsByKey;
     this.source = source;
     this.loadedAt = Date.now();
   }
@@ -200,7 +243,7 @@ export class InstrumentMaster {
     const cached = this.readCache();
     if (cached) {
       try {
-        this.setRows(cached.rows, 'cache');
+        this.setRows(cached.rows, 'cache', cached.options);
         this.log.info('instrument master loaded from cache', { rows: this.size, ageH: Math.round((Date.now() - cached.fetchedAt) / 3600000) });
       } catch (e) {
         this.log.warn('instrument cache unusable', { err: safeText(e) });
@@ -222,13 +265,18 @@ export class InstrumentMaster {
       if (len > MAX_DOWNLOAD_BYTES) throw new Error('master too large');
       const raw = (await res.json()) as unknown;
       if (!Array.isArray(raw)) throw new Error('master is not a JSON array');
-      // filter first so the (large) raw array can be collected, and cache only the in-scope rows
+      // filter first so the (large) raw array can be collected, and cache only the in-scope rows + option contracts
       const kept: RawScrip[] = [];
-      for (const r of raw as RawScrip[]) if (r && typeof r === 'object' && classifyRow(r)) kept.push(slim(r));
-      this.setRows(kept, 'download');
+      const keptOpts: RawScrip[] = [];
+      for (const r of raw as RawScrip[]) {
+        if (!r || typeof r !== 'object') continue;
+        if (classifyRow(r)) kept.push(slim(r));
+        else if (classifyOptionRow(r)) keptOpts.push(slimOption(r));
+      }
+      this.setRows(kept, 'download', keptOpts);
       this.lastError = undefined;
-      this.log.info('instrument master downloaded', { rows: this.size });
-      this.writeCache({ v: 1, src: this.opts.url, fetchedAt: Date.now(), rows: kept });
+      this.log.info('instrument master downloaded', { rows: this.size, options: keptOpts.length });
+      this.writeCache({ v: 1, src: this.opts.url, fetchedAt: Date.now(), rows: kept, options: keptOpts });
       return true;
     } catch (e) {
       this.lastError = safeText(e);
@@ -271,6 +319,12 @@ export class InstrumentMaster {
     return this.byId.get(id);
   }
 
+  /** Return all NFO/BFO option contracts matching this underlying index/equity. */
+  optionContracts(rec: InstrumentRecord): OptionContract[] {
+    const seg = rec.exchange === 'BSE' ? 'BFO' : 'NFO';
+    return this.optionsByKey.get(`${seg}:${rec.ticker.toUpperCase()}`) ?? [];
+  }
+
   /** Case-insensitive search; rank: exact ticker > ticker prefix > name prefix > substring. `q` may be "NSE:REL" to filter by exchange. */
   search(q: string, limit = 20): HubSymbol[] {
     return searchRecords(this.list, q, limit);
@@ -287,5 +341,17 @@ function slim(r: RawScrip): RawScrip {
     instrumenttype: r.instrumenttype,
     exch_seg: r.exch_seg,
     tick_size: r.tick_size,
+  };
+}
+
+function slimOption(r: RawScrip): RawScrip {
+  return {
+    token: r.token,
+    symbol: r.symbol,
+    name: r.name,
+    expiry: r.expiry,
+    strike: r.strike,
+    instrumenttype: r.instrumenttype,
+    exch_seg: r.exch_seg,
   };
 }

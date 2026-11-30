@@ -2,16 +2,18 @@
 // Reuses the existing Angel REST client, candle limits and stream; only the login source differs from owner / publisher mode.
 // UNVERIFIED against the live service, like everything under server/angel (see server/ENV.md).
 
-import type { BrokerInfo } from '../../shared/protocol';
+import type { BrokerInfo, OpenInterestSnapshot } from '../../shared/protocol';
 import { AngelCandleBackend } from '../angel/candles';
 import type { TokenSource } from '../angel/candles';
+import type { InstrumentMaster, InstrumentRecord } from '../angel/instruments';
 import { AngelRest, type AngelTokens } from '../angel/rest';
 import { UpstreamWs } from '../angel/ws';
 import { TokenBucket } from '../util/bucket';
 import { registerSecret } from '../util/log';
 import { nextIst0030 } from '../util/time';
 import { BrokerError } from './errors';
-import type { BrokerDef, BrokerLink, UpstreamEvents, UpstreamLike } from './types';
+import { buildOpenInterestSnapshot, OptionBaseline, pickAtmContracts, sortUpcomingExpiries } from './oi';
+import type { BrokerDef, BrokerLink, SymbolMaster, UpstreamEvents, UpstreamLike } from './types';
 
 export const ANGEL_INFO: BrokerInfo = {
   id: 'angel',
@@ -84,6 +86,7 @@ export const angelBroker: BrokerDef = {
     registerSecret(t.feed);
     let link: BrokerLink; // assigned just below; the callbacks only run later
     const src = new FixedTokens(t, ctx.cfg.rps, ctx.cfg.burst, (why) => link.onInvalid?.(why));
+    const baseline = new OptionBaseline();
     link = {
       broker: 'angel',
       label: `Angel One · ${fields.clientCode}`,
@@ -95,9 +98,85 @@ export const angelBroker: BrokerDef = {
         await src.bucket.take();
         return rest.ltp(await src.get(), rec);
       },
+      openInterest: (rec, requestedExpiry) =>
+        fetchAngelOpenInterest({
+          rest,
+          src,
+          rec,
+          master: ctx.angelMaster,
+          baseline,
+          now: ctx.now,
+          requestedExpiry,
+        }),
       makeUpstream: (events: UpstreamEvents): UpstreamLike => new UpstreamWs({ cfg: ctx.cfg, log: ctx.log, tokens: () => src.get(), now: ctx.now, events }),
       close: () => src.bucket.close(),
     };
     return link;
   },
 };
+
+export async function fetchAngelOpenInterest(opts: {
+  rest: AngelRest;
+  src: TokenSource;
+  rec: InstrumentRecord;
+  master: InstrumentMaster | SymbolMaster;
+  baseline: OptionBaseline;
+  now: () => number;
+  requestedExpiry?: string;
+}): Promise<OpenInterestSnapshot> {
+  const { rest, src, rec, master, baseline, now, requestedExpiry } = opts;
+  const contracts =
+    'optionContracts' in master && typeof (master as InstrumentMaster).optionContracts === 'function'
+      ? (master as InstrumentMaster).optionContracts(rec)
+      : [];
+  const expiries = sortUpcomingExpiries(
+    contracts.map((c) => c.expiry),
+    now(),
+  );
+  if (expiries.length === 0) {
+    throw new BrokerError(`No active Angel One option contracts found for ${rec.ticker}. Wait for master refresh or try an index.`, 'bad_request');
+  }
+  const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
+  const tokens = await src.get();
+  await src.bucket.take();
+  const spot = await rest.ltp(tokens, rec).catch((e) => {
+    if (e instanceof BrokerError && e.kind === 'auth') throw e;
+    return 0;
+  });
+  const { byStrike, tokens: quoteTokens } = pickAtmContracts(contracts, targetExpiry, spot, 24);
+  if (quoteTokens.length === 0) {
+    throw new BrokerError(`No strikes found for ${rec.ticker} expiry ${targetExpiry}.`, 'bad_request');
+  }
+  const exchSeg = contracts[0]!.exchSeg;
+  await src.bucket.take();
+  const rows = await rest.fullQuotes(tokens, exchSeg, quoteTokens);
+  const byToken = new Map(rows.map((r) => [r.symbolToken, r]));
+  const seriesKey = `${rec.id}|${targetExpiry}`;
+  const strikes = [];
+  for (const [strike, pair] of byStrike) {
+    const ceQ = pair.ce ? byToken.get(pair.ce.token) : undefined;
+    const peQ = pair.pe ? byToken.get(pair.pe.token) : undefined;
+    const ceOi = ceQ?.opnInterest ?? 0;
+    const peOi = peQ?.opnInterest ?? 0;
+    strikes.push({
+      strike,
+      ceOi,
+      ceOiChg: pair.ce ? baseline.diff(seriesKey, strike, 'ce', ceOi) : 0,
+      ceLtp: ceQ?.ltp ?? 0,
+      ceVol: ceQ?.tradeVolume ?? 0,
+      peOi,
+      peOiChg: pair.pe ? baseline.diff(seriesKey, strike, 'pe', peOi) : 0,
+      peLtp: peQ?.ltp ?? 0,
+      peVol: peQ?.tradeVolume ?? 0,
+    });
+  }
+  return buildOpenInterestSnapshot({
+    sym: rec.id,
+    broker: 'angel',
+    expiry: targetExpiry,
+    expiries: expiries.includes(targetExpiry) ? expiries : sortUpcomingExpiries([targetExpiry, ...expiries], now()),
+    spot,
+    strikes,
+    updatedAt: now(),
+  });
+}

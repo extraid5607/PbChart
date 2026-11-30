@@ -12,7 +12,9 @@ import { InstrumentMaster, SYM_RE, type InstrumentRecord } from './angel/instrum
 import { isClientInterval, type ClientInterval } from './angel/limits';
 import { UpstreamWs, type UpstreamEvents } from './angel/ws';
 import { BrokerError } from './brokers/errors';
+import { fetchAngelOpenInterest } from './brokers/angel';
 import { FieldError, validateFields } from './brokers/fields';
+import { OptionBaseline } from './brokers/oi';
 import { brokerInfos, getBroker } from './brokers/registry';
 import { fetchForexLiveQuote, ForexCandleBackend, resolveForex, searchForex, type ForexQuote } from './brokers/forex';
 import {
@@ -108,6 +110,7 @@ export class Hub implements ClientHost {
   private readonly perIp: ConcurrencyLimiter;
   private readonly quotes: TtlLru<QuoteResponse>;
   private readonly oiSnapshots: TtlLru<OpenInterestSnapshot>;
+  private readonly ownerOiBaseline = new OptionBaseline();
   private timers: NodeJS.Timeout[] = [];
   private lastMarketOpen: boolean;
   private closed = false;
@@ -330,10 +333,39 @@ export class Hub implements ClientHost {
     }
     const personal = this.personalOf(id);
     if (!personal) {
-      throw new HttpError(400, 'broker_required', 'Option Chain Open Interest requires a connected Upstox or Groww broker account.');
+      const a = this.feedAccess(id);
+      if (a.state === 'ready' && a.tokens) {
+        const rec = this.resolveSym(sym, undefined);
+        const key = `${this.cfg.mode}|${rec.id}|${expiry ?? 'nearest'}`;
+        const hit = this.oiSnapshots.get(key);
+        if (hit) return hit;
+        try {
+          const snap = await fetchAngelOpenInterest({
+            rest: this.rest,
+            src: a.tokens,
+            rec,
+            master: this.master,
+            baseline: this.ownerOiBaseline,
+            now: this.now,
+            requestedExpiry: expiry,
+          });
+          this.oiSnapshots.set(key, snap, 5_000);
+          return snap;
+        } catch (e) {
+          if (e instanceof BrokerError && e.kind === 'auth') {
+            a.tokens.invalidate('oi auth failure');
+            throw new HttpError(503, 'error', 'Broker session is being renewed — retry in a moment.');
+          }
+          if (e instanceof BrokerError && e.kind === 'bad_request') {
+            throw new HttpError(400, 'oi_unavailable', e.message);
+          }
+          throw new HttpError(502, 'upstream_unavailable', e instanceof Error ? safeText(e.message, 120) : 'Option chain data is currently unavailable.');
+        }
+      }
+      throw new HttpError(400, 'broker_required', 'Option Chain Open Interest requires a connected Indian broker (Angel One, Kotak Neo, Upstox, or Groww).');
     }
     if (!personal.link.openInterest) {
-      throw new HttpError(400, 'oi_unsupported', `Open Interest option chain is supported with Upstox (free Analytics Token) or Groww. Connected broker (${personal.link.broker}) does not expose full chain OI here.`);
+      throw new HttpError(400, 'oi_unsupported', `Connected broker (${personal.link.broker}) does not expose Option Chain Open Interest here.`);
     }
     const rec = this.resolveSym(sym, personal);
     const key = `${personal.id}|${rec.id}|${expiry ?? 'nearest'}`;
