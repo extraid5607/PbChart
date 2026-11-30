@@ -72,8 +72,8 @@ export interface Quote {
 }
 
 export type SymbolKind = 'crypto' | 'stock' | 'index' | 'future' | 'forex' | 'sim';
-export type MarketSession = 'crypto24x7' | 'forex24x5' | 'nse' | 'bse' | 'mcx' | 'sim24x7';
-export type ProviderId = 'binance' | 'india' | 'forex' | 'sim';
+export type MarketSession = 'crypto24x7' | 'forex24x5' | 'global' | 'nse' | 'bse' | 'mcx' | 'sim24x7';
+export type ProviderId = 'binance' | 'india' | 'forex' | 'world' | 'sim';
 
 export interface SymbolInfo {
   /** globally unique id, e.g. "BINANCE:BTCUSDT", "NSE:RELIANCE", "SIM:DEMO" */

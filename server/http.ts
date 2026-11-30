@@ -269,6 +269,54 @@ export function createApp(hub: Hub): express.Express {
 
   fx.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Unknown FX API route.')));
 
+  // ---- US & World Stocks / Indices public endpoints (Yahoo Finance)
+  const world = express.Router();
+  app.use('/api/world', world);
+
+  world.get('/search', async (req, res) => {
+    noStore(res);
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length > 64) throw new HttpError(400, 'bad_query', 'q must be at most 64 characters');
+    const limRaw = req.query.limit;
+    const lim = limRaw === undefined ? 25 : num(limRaw);
+    if (!Number.isInteger(lim) || lim < 1 || lim > 50) throw new HttpError(400, 'bad_query', 'limit must be 1–50');
+    res.json(await hub.worldSearch(q, lim));
+  });
+
+  world.get('/resolve', async (req, res) => {
+    noStore(res);
+    const sym = req.query.sym;
+    if (typeof sym !== 'string') throw new HttpError(400, 'bad_query', 'sym is required');
+    res.json(await hub.worldResolve(sym));
+  });
+
+  world.get('/candles', async (req, res) => {
+    noStore(res);
+    const { sym, interval, from, to } = req.query;
+    if (typeof sym !== 'string' || typeof interval !== 'string') throw new HttpError(400, 'bad_query', 'sym and interval are required');
+    const f = num(from);
+    const t = num(to);
+    if (!Number.isInteger(f) || !Number.isInteger(t)) throw new HttpError(400, 'bad_range', 'from and to must be UNIX seconds');
+    res.json(await hub.worldCandles(sym, interval, f, t));
+  });
+
+  world.get('/quote', async (req, res) => {
+    noStore(res);
+    const sym = req.query.sym;
+    if (typeof sym !== 'string') throw new HttpError(400, 'bad_query', 'sym is required');
+    res.json(await hub.worldQuote(sym));
+  });
+
+  world.get('/quotes', async (req, res) => {
+    noStore(res);
+    const raw = typeof req.query.syms === 'string' ? req.query.syms : '';
+    const syms = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    if (syms.length === 0 || syms.length > 30) throw new HttpError(400, 'bad_query', 'syms must list 1–30 symbols');
+    res.json(await hub.worldQuotesBatch(syms));
+  });
+
+  world.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Unknown World API route.')));
+
   // ---- static client (only if a build exists)
   const dist = path.resolve(cfg.distDir);
   const indexHtml = path.join(dist, 'index.html');

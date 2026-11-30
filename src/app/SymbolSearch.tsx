@@ -12,6 +12,7 @@ type Tab = 'all' | ProviderId;
 const TABS: { id: Tab; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'binance', label: 'Crypto' },
+  { id: 'world', label: 'US & World' },
   { id: 'india', label: 'India' },
   { id: 'forex', label: 'Forex' },
 ];
@@ -50,7 +51,7 @@ export function SymbolSearch() {
 
   useEffect(() => {
     const query = q.trim();
-    if (!query) {
+    if (!query && tab !== 'world') {
       setResults(null);
       setBusy(false);
       return;
@@ -59,7 +60,7 @@ export function SymbolSearch() {
     let live = true;
     const id = setTimeout(() => {
       // one request per provider, merged as each answers — a slow or offline feed never blocks the others
-      const ids: ProviderId[] = tab === 'all' ? ['binance', 'india', 'forex'] : [tab];
+      const ids: ProviderId[] = tab === 'all' ? ['binance', 'world', 'india', 'forex'] : [tab];
       const parts = new Map<ProviderId, SymbolInfo[]>();
       let pending = ids.length;
       const publish = () => {
@@ -77,7 +78,7 @@ export function SymbolSearch() {
           if (--pending === 0) setBusy(false);
         });
       }
-    }, 160);
+    }, query ? 160 : 0);
     return () => {
       live = false;
       clearTimeout(id);
@@ -113,7 +114,7 @@ export function SymbolSearch() {
     <Dialog title={mode.kind === 'panel' ? 'Change symbol' : 'Add to watchlist'} onClose={() => (dialog.value = null)}>
       <div class="search">
         <Search size={17} />
-        <input ref={inputRef} autoFocus value={q} placeholder="Search symbol or name — BTC, NIFTY, RELIANCE…" onInput={(e) => setQ((e.currentTarget as HTMLInputElement).value)} onKeyDown={onKey} aria-label="Search symbols" spellcheck={false} autocomplete="off" />
+        <input ref={inputRef} autoFocus value={q} placeholder="Search — BTC, AAPL, NQ, DOW, GOLD, SILVER, NIFTY…" onInput={(e) => setQ((e.currentTarget as HTMLInputElement).value)} onKeyDown={onKey} aria-label="Search symbols" spellcheck={false} autocomplete="off" />
         {busy ? <span class="spinner" style="width:16px;height:16px" /> : null}
       </div>
       <div class="tabs" role="tablist">

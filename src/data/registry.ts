@@ -8,6 +8,7 @@ import { BrokerVault } from './brokerStore';
 import { IndiaProvider, type IndiaProviderOptions } from './india';
 import { PersonalLogin } from './personal';
 import { SimProvider } from './sim';
+import { WorldProvider } from './world';
 
 const PREFIX_TO_PROVIDER: Record<string, ProviderId> = {
   BINANCE: 'binance',
@@ -16,6 +17,8 @@ const PREFIX_TO_PROVIDER: Record<string, ProviderId> = {
   NFO: 'india',
   MCX: 'india',
   FX: 'forex',
+  US: 'world',
+  WORLD: 'world',
 };
 
 export function providerIdOf(symbolId: string): ProviderId | null {
@@ -63,6 +66,7 @@ export interface AppData {
   personal: PersonalLogin;
   binance: BinanceProvider;
   forex: ForexProvider;
+  world: WorldProvider;
   sim: SimProvider;
 }
 
@@ -70,11 +74,12 @@ export function createAppData(opts: { india?: IndiaProviderOptions } = {}): AppD
   const binance = new BinanceProvider();
   const india = new IndiaProvider(opts.india);
   const forex = new ForexProvider();
+  const world = new WorldProvider();
   const sim = new SimProvider();
-  const registry = new ProviderRegistry({ binance, india, forex, sim });
+  const registry = new ProviderRegistry({ binance, india, forex, world, sim });
   const hub = new DataHub(registry.providerForSymbol);
   const personal = new PersonalLogin(india.client, new BrokerVault());
-  return { registry, hub, india, personal, binance, forex, sim };
+  return { registry, hub, india, personal, binance, forex, world, sim };
 }
 
 /** Where to start when the user has no saved workspace. */

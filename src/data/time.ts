@@ -68,7 +68,7 @@ export function isForexOpen(tSec: number): boolean {
  * stays silent and the status badge says so.
  */
 export function isTradingTime(session: MarketSession, tSec: number): boolean {
-  if (session === 'forex24x5') return isForexOpen(tSec);
+  if (session === 'forex24x5' || session === 'global') return isForexOpen(tSec);
   const s = SESSIONS[session];
   if (!s) return true;
   const p = istParts(tSec);
@@ -77,7 +77,7 @@ export function isTradingTime(session: MarketSession, tSec: number): boolean {
 
 /** Like isTradingTime but also accepts the short closing-auction grace window. Used for tick intake. */
 export function isTickAccepted(session: MarketSession, tSec: number): boolean {
-  if (session === 'forex24x5') return isForexOpen(tSec);
+  if (session === 'forex24x5' || session === 'global') return isForexOpen(tSec);
   const s = SESSIONS[session];
   if (!s) return true;
   const p = istParts(tSec);

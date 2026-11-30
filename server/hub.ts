@@ -15,6 +15,15 @@ import { BrokerError } from './brokers/errors';
 import { FieldError, validateFields } from './brokers/fields';
 import { brokerInfos, getBroker } from './brokers/registry';
 import { fetchForexLiveQuote, ForexCandleBackend, resolveForex, searchForex, type ForexQuote } from './brokers/forex';
+import {
+  fetchWorldLiveQuote,
+  resolveWorldLive,
+  resolveWorldSync,
+  searchWorld,
+  WorldCandleBackend,
+  type WorldQuote,
+  type WorldSymbolMeta,
+} from './brokers/world';
 import { toHubSymbol } from './brokers/symbols';
 import { MasterCache, type BrokerLink, type CandleBackend, type ConnectContext, type SymbolMaster, type UpstreamLike } from './brokers/types';
 import { fetchYahooLtp, FreeSymbolMaster, makeYahooUpstream, toYahooSymbol, YahooCandleBackend } from './brokers/yahoo';
@@ -88,6 +97,9 @@ export class Hub implements ClientHost {
   private readonly fxCandlesBackend: ForexCandleBackend;
   private readonly fxQuotes: TtlLru<ForexQuote>;
   private readonly fxPrevClose = new Map<string, { v: number; at: number }>();
+  private readonly worldCandlesBackend: WorldCandleBackend;
+  private readonly worldQuotes: TtlLru<WorldQuote>;
+  private readonly worldPrevClose = new Map<string, { v: number; at: number }>();
   private readonly ownerFeed?: Feed;
   private readonly userFeeds = new Map<string, Feed>();
   private readonly userFeedTimers = new Map<string, NodeJS.Timeout>();
@@ -134,6 +146,8 @@ export class Hub implements ClientHost {
     this.yahooCandles = new YahooCandleBackend(this.fetchImpl, this.now);
     this.fxCandlesBackend = new ForexCandleBackend(this.fetchImpl, this.now);
     this.fxQuotes = new TtlLru<ForexQuote>(200, this.now);
+    this.worldCandlesBackend = new WorldCandleBackend(this.fetchImpl, this.now);
+    this.worldQuotes = new TtlLru<WorldQuote>(200, this.now);
 
     if (cfg.mode === 'owner') {
       this.owner = new OwnerAuth(cfg, this.rest, this.log, this.now);
@@ -354,6 +368,60 @@ export class Hub implements ClientHost {
     for (let i = 0; i < list.length; i += 6) {
       const chunk = list.slice(i, i + 6);
       const settled = await Promise.allSettled(chunk.map((s) => this.fxQuote(s)));
+      for (const r of settled) if (r.status === 'fulfilled') out.push(r.value);
+    }
+    return { quotes: out };
+  }
+
+  // ------------------------------------------------------------------------------------------------ US & World markets (Yahoo Finance)
+
+  async worldSearch(q: string, limit: number): Promise<WorldSymbolMeta[]> {
+    return searchWorld(this.fetchImpl, q, limit);
+  }
+
+  async worldResolve(sym: string): Promise<WorldSymbolMeta> {
+    const meta = await resolveWorldLive(this.fetchImpl, sym);
+    if (!meta) throw new HttpError(404, 'unknown_symbol', 'symbol not found');
+    return meta;
+  }
+
+  async worldCandles(sym: string, interval: string, from: number, to: number): Promise<CandlesResponse> {
+    const resolved = resolveWorldSync(sym);
+    if (!resolved) throw new HttpError(404, 'unknown_symbol', 'symbol not found');
+    if (!isClientInterval(interval)) throw new HttpError(400, 'bad_interval', 'unsupported interval');
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < MIN_FROM || to <= from) throw new HttpError(400, 'bad_range', 'invalid time range');
+    if (to - from > MAX_SPAN_SEC) throw new HttpError(400, 'bad_range', 'time range too large');
+    try {
+      const res = await this.candleService.get(this.worldCandlesBackend, resolved.rec, interval as ClientInterval, from, to);
+      if (res.partial && res.candles.length === 0) throw new HttpError(502, 'upstream_unavailable', 'Market history is unavailable right now.');
+      return res;
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      this.log.warn('world candles failed', { sym, interval, err: safeText(e, 120) });
+      throw new HttpError(502, 'upstream_unavailable', 'Could not load global market candles.');
+    }
+  }
+
+  async worldQuote(sym: string): Promise<WorldQuote> {
+    const resolved = resolveWorldSync(sym);
+    if (!resolved) throw new HttpError(404, 'unknown_symbol', 'symbol not found');
+    const hit = this.worldQuotes.get(resolved.rec.id);
+    if (hit) return hit;
+    try {
+      const q = await fetchWorldLiveQuote(this.fetchImpl, resolved.rec, this.worldPrevClose, this.now);
+      this.worldQuotes.set(resolved.rec.id, q, 2_000);
+      return q;
+    } catch {
+      throw new HttpError(502, 'upstream_unavailable', 'Could not fetch global market quote.');
+    }
+  }
+
+  async worldQuotesBatch(syms: string[]): Promise<{ quotes: WorldQuote[] }> {
+    const list = syms.slice(0, 30);
+    const out: WorldQuote[] = [];
+    for (let i = 0; i < list.length; i += 6) {
+      const chunk = list.slice(i, i + 6);
+      const settled = await Promise.allSettled(chunk.map((s) => this.worldQuote(s)));
       for (const r of settled) if (r.status === 'fulfilled') out.push(r.value);
     }
     return { quotes: out };

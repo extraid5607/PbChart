@@ -141,6 +141,18 @@ export const DEFAULT_WATCHLIST = [
   'BINANCE:BTCUSDT',
   'BINANCE:ETHUSDT',
   'BINANCE:SOLUSDT',
+  'US:ES_FUT',
+  'US:NQ_FUT',
+  'US:YM_FUT',
+  'US:SPX',
+  'US:NDX',
+  'US:AAPL',
+  'US:NVDA',
+  'US:TSLA',
+  'WORLD:GOLD_FUT',
+  'WORLD:SILVER_FUT',
+  'WORLD:FTSE',
+  'WORLD:N225',
   'NSE:NIFTY',
   'NSE:BANKNIFTY',
   'BSE:SENSEX',
@@ -153,6 +165,7 @@ export const DEFAULT_WATCHLIST = [
   'FX:USDJPY',
   'FX:USDINR',
   'FX:XAUUSD',
+  'FX:XAGUSD',
 ];
 
 let pid = 0;
