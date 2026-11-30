@@ -5,7 +5,7 @@ import { Search, Star } from 'lucide-preact';
 import { providerIdOf } from '../data/registry';
 import type { ProviderId, SymbolInfo } from '../types';
 import { toggleWatch, workspace } from '../state/workspace';
-import { cacheSymbol, data, dialog, getCachedSymbol, searchMode, searchSeed, setPanelSymbol, toast } from './store';
+import { cacheSymbol, data, dialog, getCachedSymbol, openChart, searchMode, searchSeed, setPanelSymbol, sideTab, toast } from './store';
 import { Dialog } from './ui';
 
 type Tab = 'all' | ProviderId;
@@ -92,8 +92,13 @@ export function SymbolSearch() {
   }, [results, ws.watchlist, tab]);
 
   const pick = (r: Row) => {
-    if (mode.kind === 'panel') setPanelSymbol(mode.panelId, r.id);
-    else {
+    if (mode.kind === 'panel') {
+      setPanelSymbol(mode.panelId, r.id);
+      if (typeof window !== 'undefined' && window.innerWidth <= 820 && sideTab.peek() === 'watch') {
+        openChart();
+        return;
+      }
+    } else {
       if (!ws.watchlist.includes(r.id)) toggleWatch(r.id);
       toast('Added to watchlist', r.ticker);
     }

@@ -9,7 +9,7 @@ import type { Alert } from '../engine/alerts';
 import type { Quote } from '../types';
 import { createWatchlist, defaultWorkspace, deleteWatchlist, mutate, patchWorkspace, renameWatchlist, reorderWatch, selectWatchlist, toggleWatch, updatePanel, workspace, type SyncState } from '../state/workspace';
 import { alertList, engine, firedLog } from './alertsRuntime';
-import { alertDraft, data, dialog, installPrompt, openSearch, setPanelSymbol, sideTab, triggerInstall, useProviderStatus, useSymbol } from './store';
+import { alertDraft, data, dialog, goWatchlist, installPrompt, openChart, openSearch, setPanelSymbol, sideTab, triggerInstall, useProviderStatus, useSymbol } from './store';
 import { FeedBadge, MenuItem, Popover, usePopover } from './ui';
 
 // ------------------------------------------------------------------ watchlist
@@ -210,7 +210,7 @@ function Watchlist() {
             </MenuItem>
           ) : null}
         </Popover>
-        <button class="ibtn" aria-label="Close panel" title="Close panel" onClick={() => (sideTab.value = null)}>
+        <button class="ibtn" aria-label="Open chart" title="Open chart" onClick={() => (typeof window !== 'undefined' && window.innerWidth <= 820 ? openChart() : (sideTab.value = null))}>
           <X size={15} />
         </button>
       </div>
@@ -256,7 +256,7 @@ function Watchlist() {
               onPick={() => {
                 if (suppressClick.current) return;
                 setPanelSymbol(active.id, id);
-                if (typeof window !== 'undefined' && window.innerWidth <= 820) sideTab.value = null;
+                if (typeof window !== 'undefined' && window.innerWidth <= 820) openChart();
               }}
             />
             <button class="x" aria-label={`Remove ${id}`} onClick={() => toggleWatch(id)}>
@@ -475,7 +475,7 @@ export function Sidebar() {
           <span class="menu-title" style="padding:0;flex:1">
             {tab === 'alerts' ? 'Alerts' : 'Settings'}
           </span>
-          <button class="ibtn" aria-label="Close panel" title="Close panel" onClick={() => (sideTab.value = null)}>
+          <button class="ibtn" aria-label="Close panel" title="Close panel" onClick={() => (typeof window !== 'undefined' && window.innerWidth <= 820 ? goWatchlist() : (sideTab.value = null))}>
             <X size={15} />
           </button>
         </div>

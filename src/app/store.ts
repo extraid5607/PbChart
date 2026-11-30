@@ -186,3 +186,109 @@ export const STATE_LABEL: Record<FeedStatus['state'], string> = {
   simulated: 'SIMULATED',
   login: 'LOCKED',
 };
+
+// ---------------------------------------------------------------- smart Back navigation (Watchlist -> Chart -> Back -> Watchlist -> Back -> exit)
+
+type NavMark = 'watch' | 'chart' | 'tab' | 'dialog';
+let historyReady = false;
+let skipNextPop = false;
+
+function navMark(): NavMark | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window.history.state as { pbNav?: NavMark } | null)?.pbNav;
+}
+
+export function initSmartHistory(): () => void {
+  if (typeof window === 'undefined') return () => {};
+  historyReady = true;
+  if (!navMark()) {
+    try {
+      window.history.replaceState({ ...(window.history.state ?? {}), pbNav: 'watch' }, '');
+    } catch {
+      /* ignore */
+    }
+  }
+  const onPop = (e: PopStateEvent) => {
+    if (skipNextPop) {
+      skipNextPop = false;
+      return;
+    }
+    const target = (e.state as { pbNav?: NavMark } | null)?.pbNav ?? 'watch';
+    if (dialog.peek() !== null) {
+      dialog.value = null;
+    }
+    if (target === 'chart') {
+      sideTab.value = null;
+    } else if (target === 'tab') {
+      if (sideTab.peek() === null || sideTab.peek() === 'watch') sideTab.value = 'alerts';
+    } else {
+      sideTab.value = 'watch';
+    }
+  };
+  window.addEventListener('popstate', onPop);
+  return () => window.removeEventListener('popstate', onPop);
+}
+
+/** Switch to Chart view and push a single history entry from Watchlist so Back returns to Watchlist first. */
+export function openChart(): void {
+  sideTab.value = null;
+  dialog.value = null;
+  if (!historyReady || typeof window === 'undefined') return;
+  const cur = navMark();
+  try {
+    if (cur === 'dialog') {
+      window.history.replaceState({ pbNav: 'chart' }, '');
+    } else if (cur !== 'chart') {
+      window.history.pushState({ pbNav: 'chart' }, '');
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Open a side tab on mobile/desktop; on mobile push one history entry so Back lands on Watchlist. */
+export function openSideTab(tab: SideTab): void {
+  if (tab === 'watch') {
+    goWatchlist();
+    return;
+  }
+  sideTab.value = tab;
+  if (!historyReady || typeof window === 'undefined') return;
+  if (window.innerWidth <= 820) {
+    const cur = navMark();
+    try {
+      if (cur === 'chart' || cur === 'tab') window.history.replaceState({ pbNav: 'tab' }, '');
+      else window.history.pushState({ pbNav: 'tab' }, '');
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Return to Watchlist landing view and unwind any pushed chart/tab state so the next Back closes the app. */
+export function goWatchlist(): void {
+  dialog.value = null;
+  sideTab.value = 'watch';
+  if (!historyReady || typeof window === 'undefined') return;
+  const cur = navMark();
+  if (cur === 'chart' || cur === 'tab' || cur === 'dialog') {
+    skipNextPop = true;
+    window.history.back();
+  }
+}
+
+/** Keep browser history aligned with open dialogs so Back dismisses overlays before navigating away. */
+export function syncDialogHistory(open: boolean): void {
+  if (!historyReady || typeof window === 'undefined') return;
+  const cur = navMark();
+  try {
+    if (open && cur !== 'dialog') {
+      window.history.pushState({ pbNav: 'dialog', under: cur ?? 'watch' }, '');
+    } else if (!open && cur === 'dialog') {
+      skipNextPop = true;
+      window.history.back();
+    }
+  } catch {
+    /* ignore */
+  }
+}

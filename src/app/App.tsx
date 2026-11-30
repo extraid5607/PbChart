@@ -15,7 +15,7 @@ import { Sidebar } from './Sidebar';
 import { SymbolSearch } from './SymbolSearch';
 import { DrawingHint, DrawingToolbar } from './Toolbar';
 import { TopBar } from './TopBar';
-import { activeController, controllers, data, dialog, dismissToast, ensureSymbol, openSearch, sideTab, toasts } from './store';
+import { activeController, controllers, data, dialog, dismissToast, ensureSymbol, goWatchlist, initSmartHistory, openChart, openSearch, openSideTab, sideTab, syncDialogHistory, toasts } from './store';
 
 const mobileDraw = signal(false);
 
@@ -77,6 +77,15 @@ export function App() {
   }, [ws.theme]);
 
   useEffect(() => startAlertRuntime(), []);
+  useEffect(() => initSmartHistory(), []);
+
+  useEffect(() => {
+    syncDialogHistory(dlg !== null);
+  }, [dlg]);
+
+  useEffect(() => {
+    if (tab === 'watch') mobileDraw.value = false;
+  }, [tab]);
 
   // sign in to a remembered broker by itself (careful: never repeats a refused login — see data/personal.ts)
   useEffect(() => {
@@ -124,23 +133,23 @@ export function App() {
       </main>
       <Sidebar />
       <nav class="bottom-nav" aria-label="Main">
-        <button class={tab === 'watch' ? 'on' : ''} onClick={() => ((sideTab.value = 'watch'), (mobileDraw.value = false))}>
+        <button class={tab === 'watch' ? 'on' : ''} onClick={() => ((mobileDraw.value = false), goWatchlist())}>
           <List size={20} />
           Watch
         </button>
-        <button class={!tab && !mobileDraw.value ? 'on' : ''} onClick={() => ((sideTab.value = null), (mobileDraw.value = false))}>
+        <button class={!tab && !mobileDraw.value ? 'on' : ''} onClick={() => ((mobileDraw.value = false), openChart())}>
           <CandlestickChart size={20} />
           Chart
         </button>
-        <button class={mobileDraw.value ? 'on' : ''} onClick={() => ((sideTab.value = null), (mobileDraw.value = !mobileDraw.value))}>
+        <button class={mobileDraw.value ? 'on' : ''} onClick={() => (openChart(), (mobileDraw.value = !mobileDraw.value))}>
           <PenLine size={20} />
           Draw
         </button>
-        <button class={tab === 'alerts' ? 'on' : ''} onClick={() => ((sideTab.value = 'alerts'), (mobileDraw.value = false))}>
+        <button class={tab === 'alerts' ? 'on' : ''} onClick={() => ((mobileDraw.value = false), openSideTab('alerts'))}>
           <Bell size={20} />
           Alerts
         </button>
-        <button class={tab === 'settings' ? 'on' : ''} onClick={() => ((sideTab.value = 'settings'), (mobileDraw.value = false))}>
+        <button class={tab === 'settings' ? 'on' : ''} onClick={() => ((mobileDraw.value = false), openSideTab('settings'))}>
           <Settings size={20} />
           More
         </button>

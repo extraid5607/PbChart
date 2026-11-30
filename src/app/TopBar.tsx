@@ -2,7 +2,7 @@ import { Bell, Download, Info, LayoutGrid, Link2, Maximize2, Moon, PanelRight, S
 import { LAYOUTS, activePanel, patchWorkspace, setLayout, workspace, type LayoutId, type SyncState } from '../state/workspace';
 import { BRAND } from '../brand';
 import { alertList } from './alertsRuntime';
-import { dialog, installPrompt, openSearch, openStudio, sideTab, triggerInstall } from './store';
+import { dialog, goWatchlist, installPrompt, openChart, openSearch, openSideTab, openStudio, sideTab, triggerInstall } from './store';
 import { MenuItem, PbLogo, Popover, usePopover } from './ui';
 
 export function TopBar() {
@@ -74,7 +74,7 @@ export function TopBar() {
         <Sparkles size={16} />
         <span class="hide-md">AI Studio</span>
       </button>
-      <button class={`pill${sideTab.value === 'alerts' ? ' on' : ''}`} onClick={() => (sideTab.value = sideTab.value === 'alerts' ? null : 'alerts')} aria-label="Alerts" title="Alerts" style="position:relative">
+      <button class={`pill${sideTab.value === 'alerts' ? ' on' : ''}`} onClick={() => (sideTab.value === 'alerts' ? (typeof window !== 'undefined' && window.innerWidth <= 820 ? goWatchlist() : (sideTab.value = null)) : openSideTab('alerts'))} aria-label="Alerts" title="Alerts" style="position:relative">
         <Bell size={16} />
         <span class="hide-md">Alerts</span>
         {activeAlerts > 0 ? <span class="count-dot">{activeAlerts}</span> : null}
@@ -97,11 +97,11 @@ export function TopBar() {
         <Info size={16} />
         <span class="hide-md">About</span>
       </button>
-      <button class={`pill${sideTab.value === 'settings' ? ' on' : ''}`} onClick={() => (sideTab.value = sideTab.value === 'settings' ? null : 'settings')} aria-label="Settings" title="Settings">
+      <button class={`pill${sideTab.value === 'settings' ? ' on' : ''}`} onClick={() => (sideTab.value === 'settings' ? (typeof window !== 'undefined' && window.innerWidth <= 820 ? goWatchlist() : (sideTab.value = null)) : openSideTab('settings'))} aria-label="Settings" title="Settings">
         <Settings size={16} />
         <span class="hide-md">Settings</span>
       </button>
-      <button class={`pill hide-sm${sideTab.value === 'watch' ? ' on' : ''}`} onClick={() => (sideTab.value = sideTab.value === 'watch' ? null : 'watch')} aria-label="Watchlist" title="Watchlist panel">
+      <button class={`pill hide-sm${sideTab.value === 'watch' ? ' on' : ''}`} onClick={() => (sideTab.value === 'watch' ? openChart() : goWatchlist())} aria-label="Watchlist" title="Watchlist panel">
         <PanelRight size={16} />
         <span class="hide-md">Panel</span>
       </button>

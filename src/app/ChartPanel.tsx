@@ -2,7 +2,7 @@
 // status overlays and the feed badge. All chart logic lives in ChartController.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { BarChart3, Bell, Camera, ChevronDown, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Maximize, Minus, Pause, Play, Plus, Rewind, RotateCcw, SkipForward, SlidersHorizontal, StepForward, Settings, Settings2, Square, Trash2, X, Lock } from 'lucide-preact';
+import { ArrowLeft, BarChart3, Bell, Camera, ChevronDown, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Maximize, Minus, Pause, Play, Plus, Rewind, RotateCcw, SkipForward, SlidersHorizontal, StepForward, Settings, Settings2, Square, Trash2, X, Lock } from 'lucide-preact';
 import { ChartController } from '../chart/controller';
 import { formatPrice } from '../chart/format';
 import { getCustomInfo, getIndicatorDef } from '../indicators/registry';
@@ -11,7 +11,7 @@ import { INTERVALS, type Interval, type SymbolInfo } from '../types';
 import type { FlowInfo } from '../chart/orderflow/flow';
 import { CHART_TYPES, FP_MULTS, mutate, setActive, updatePanel, workspace, type ChartType, type PanelState, type ScaleMode } from '../state/workspace';
 import { alertList, engine } from './alertsRuntime';
-import { alertDraft, controllers, data, dialog, openIndicatorSettings, openSearch, setPanelInterval, syncCrosshair, syncRange, toast, useProviderStatus, useSymbol } from './store';
+import { alertDraft, controllers, data, dialog, goWatchlist, openIndicatorSettings, openSearch, setPanelInterval, syncCrosshair, syncRange, toast, useProviderStatus, useSymbol } from './store';
 import { FeedBadge, MenuItem, PbLogo, Popover, usePopover } from './ui';
 import { BRAND } from '../brand';
 import { activeTool, DrawingLayer, drawingsTick, managers } from './drawingsHook';
@@ -237,6 +237,9 @@ export function ChartPanel({ panel, single }: { panel: PanelState; single: boole
   return (
     <section class={`panel${active ? ' active' : ''}`} onPointerDown={() => !active && setActive(panel.id)} data-panel={panel.id}>
       <div class="panel-head">
+        <button class="ibtn mobile-back" onClick={() => goWatchlist()} aria-label="Back to watchlist" title="Back to watchlist">
+          <ArrowLeft size={16} />
+        </button>
         <button class="symbtn" onClick={() => openSearch({ kind: 'panel', panelId: panel.id })} title="Change symbol (Ctrl/⌘ K)">
           <span>{sym?.ticker ?? panel.symbolId.split(':')[1]}</span>
           <span class="ex">{sym?.exchange ?? panel.symbolId.split(':')[0]}</span>
