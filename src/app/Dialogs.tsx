@@ -223,12 +223,15 @@ export function AboutDialog() {
             <b>Indian markets (NSE/BSE)</b> — live ticks and history through your own broker login (Upstox, Kotak Neo, Groww, Angel One), with a delayed Yahoo Finance free tier until you connect a broker.
           </li>
           <li>
+            <b>US & World markets (Stocks, Indices, Futures)</b> — quotes and intraday/daily chart history via Yahoo Finance.
+          </li>
+          <li>
             <b>Forex & Metals</b> — live institutional BBO quotes via Swissquote and candle history via Yahoo Finance.
           </li>
         </ul>
         <h3>Things to know</h3>
         <ul>
-          <li>Every chart shows its feed state (LIVE / DELAYED / STALE / CLOSED / OFFLINE / SIMULATED). If it isn't LIVE, don't trade off it.</li>
+          <li>Every chart shows its feed state (LIVE / DELAYED / STALE / CLOSED / OFFLINE). If it isn't LIVE, don't trade off it.</li>
           <li>Alerts are evaluated by this browser tab while it is open — there is no server-side alerting.</li>
           <li>Footprint and the depth heatmap are built from live data received <b>while the chart is open</b> — they start empty and there is no history to scroll back to. Bars that began before that are outlined with a dashed border.</li>
           <li>Footprint on Indian symbols is an <b>estimate</b> (tick rule on quote updates), not real trade-by-trade data. Crypto footprint uses real trades.</li>
@@ -237,14 +240,6 @@ export function AboutDialog() {
           <li>NSE/BSE holidays are not modelled; the market-closed state follows weekday hours only.</li>
           <li>Educational tool, not investment advice.</li>
         </ul>
-        <h3>Credits</h3>
-        <p>
-          Charts are powered by{' '}
-          <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">
-            TradingView Lightweight Charts™
-          </a>{' '}
-          (Apache-2.0) — © TradingView, Inc. The attribution logo on each chart is kept on purpose, as the licence requires. UI: Preact, Lucide icons, Inter & JetBrains Mono.
-        </p>
       </div>
     </Dialog>
   );
