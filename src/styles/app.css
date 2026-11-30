@@ -86,7 +86,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .panel-head { display: flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 40px; border-bottom: 1px solid var(--border); background: var(--bg-elev); overflow-x: auto; scrollbar-width: none; }
 .panel-head::-webkit-scrollbar { display: none; }
 .panel-body { position: relative; flex: 1; min-height: 0; }
-.chart-host { position: absolute; inset: 0; }
+.chart-host { position: absolute; inset: 0; touch-action: none; }
 .legend { position: absolute; left: 10px; top: 8px; z-index: 3; pointer-events: none; display: flex; flex-direction: column; gap: 3px; font-size: 12px; max-width: calc(100% - 90px); }
 .legend .row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .legend .nm { color: var(--text); font-weight: 650; }
