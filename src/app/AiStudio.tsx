@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { AlertTriangle, Check, KeyRound, Loader2, Pencil, Play, Plus, Save, Sparkles, Trash2, X } from 'lucide-preact';
-import { DEFAULT_MODELS, LlmError, PROVIDER_LABELS, type LlmProvider } from '../ai/llm';
+import { DEFAULT_MODELS, LlmError, MODEL_PRESETS, PROVIDER_LABELS, type LlmProvider } from '../ai/llm';
 import { refinePrompt } from '../ai/prompts';
 import { EXAMPLES } from '../ai/examples';
 import { llmSettings, sandbox, scriptStore } from '../ai/runtime';
@@ -70,6 +70,18 @@ function SettingsBox() {
             <div class="field">
               <label>Model</label>
               <input class="input" value={s.model} placeholder={DEFAULT_MODELS[s.provider]} onChange={(e) => llmSettings.set({ model: (e.currentTarget as HTMLInputElement).value })} aria-label="Model name" />
+            </div>
+            <div style="grid-column: span 2; display:flex; flex-wrap:wrap; gap:6px; align-items:center">
+              <span class="muted" style="font-size:11px">Quick pick:</span>
+              {MODEL_PRESETS[s.provider].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  class={`oi-chip${s.model.trim() === m ? ' on' : ''}`}
+                  onClick={() => llmSettings.set({ model: m })}>
+                  {m}
+                </button>
+              ))}
             </div>
             <div class="field" style="grid-column: span 2">
               <label>API key</label>

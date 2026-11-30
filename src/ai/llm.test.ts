@@ -91,7 +91,7 @@ describe('generateText', () => {
       [529, 'server', /trouble/],
     ] as const) {
       for (const p of ['anthropic', 'gemini', 'openai'] as const) {
-        const err = await generateText(S(p), 's', turns, undefined, { fetch: reply(status, echo) }).catch((e) => e);
+        const err = await generateText(S(p), 's', turns, undefined, { fetch: reply(status, echo), retryDelayMs: 0, fallbackModels: false }).catch((e) => e);
         expect(err, `${p} ${status}`).toBeInstanceOf(LlmError);
         expect(err.kind).toBe(kind);
         expect(err.message).toMatch(re);
@@ -138,8 +138,48 @@ describe('generateText', () => {
   });
 
   it('non-JSON error bodies still map by status', async () => {
-    const err = await generateText(S('openai'), 's', turns, undefined, { fetch: reply(502, '<html>bad gateway</html>') }).catch((e) => e);
+    const err = await generateText(S('openai'), 's', turns, undefined, { fetch: reply(502, '<html>bad gateway</html>'), retryDelayMs: 0 }).catch((e) => e);
     expect(err.kind).toBe('server');
+  });
+
+  it('retries transient HTTP 503 responses before succeeding', async () => {
+    let calls = 0;
+    const f = (async () => {
+      calls++;
+      if (calls < 3) return new Response(JSON.stringify({ error: { message: 'overloaded' } }), { status: 503 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'DONE' }] } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const out = await generateText(S('gemini'), 's', turns, undefined, { fetch: f, retryDelayMs: 0 });
+    expect(out).toBe('DONE');
+    expect(calls).toBe(3);
+  });
+
+  it('falls back to a stable Gemini Flash model on 404 or persistent 503 and ignores thinking parts', async () => {
+    const urls: string[] = [];
+    const f = (async (url: string) => {
+      urls.push(url);
+      if (url.includes('gemini-3.8-flash')) {
+        return new Response(JSON.stringify({ error: { message: 'Model overloaded' } }), { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: 'internal reasoning' },
+                  { text: 'indicator({ name: "OK" });' },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const out = await generateText(S('gemini', 'gemini-3.8-flash'), 's', turns, undefined, { fetch: f, retryDelayMs: 0 });
+    expect(out).toBe('indicator({ name: "OK" });');
+    expect(urls.some((u) => u.includes('gemini-2.5-flash'))).toBe(true);
   });
 });
 

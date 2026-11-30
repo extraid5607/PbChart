@@ -21,8 +21,14 @@ export interface ChatTurn {
  */
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
   anthropic: 'claude-sonnet-5-5',
-  gemini: 'gemini-2.5-flash', // UNVERIFIED
-  openai: 'gpt-4.1', // UNVERIFIED
+  gemini: 'gemini-2.5-flash',
+  openai: 'gpt-4.1',
+};
+
+export const MODEL_PRESETS: Record<LlmProvider, string[]> = {
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+  anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+  openai: ['gpt-4.1', 'gpt-4o', 'gpt-4o-mini'],
 };
 
 export const PROVIDER_LABELS: Record<LlmProvider, string> = { anthropic: 'Anthropic (Claude)', gemini: 'Google (Gemini)', openai: 'OpenAI' };
@@ -43,6 +49,8 @@ export class LlmError extends Error {
 export interface LlmDeps {
   fetch?: typeof fetch;
   timeoutMs?: number;
+  retryDelayMs?: number;
+  fallbackModels?: boolean;
 }
 
 /** replace every occurrence of the key (and long fragments of it) so it can never leak through an error string */
@@ -118,7 +126,7 @@ export function parseReply(provider: LlmProvider, json: unknown): string {
     const cand = Array.isArray(json.candidates) ? json.candidates[0] : undefined;
     const content = isObj(cand) && isObj(cand.content) ? cand.content : undefined;
     const parts = content && Array.isArray(content.parts) ? content.parts : [];
-    return parts.map((p) => (isObj(p) && typeof p.text === 'string' ? p.text : '')).join('');
+    return parts.map((p) => (isObj(p) && p.thought !== true && typeof p.text === 'string' ? p.text : '')).join('');
   }
   const choice = Array.isArray(json.choices) ? json.choices[0] : undefined;
   const msg = isObj(choice) && isObj(choice.message) ? choice.message : undefined;
@@ -142,15 +150,30 @@ export function mapHttpError(provider: LlmProvider, status: number, body: unknow
   if (status === 429) return new LlmError(`${name} says you are rate limited or out of quota — wait a bit, or check your plan.${more}`, 'rate', status);
   if (status === 404) return new LlmError(`${name} does not know this model name — check the model in AI settings.${more}`, 'bad-request', status);
   if (status === 400 || status === 422) return new LlmError(`${name} refused the request.${more || ' Check the model name in AI settings.'}`, 'bad-request', status);
-  if (status === 529 || status >= 500) return new LlmError(`${name} is having trouble right now (HTTP ${status}) — try again in a moment.`, 'server', status);
+  if (status === 529 || status >= 500) return new LlmError(`${name} is having trouble right now (HTTP ${status}) — try again in a moment.${more}`, 'server', status);
   return new LlmError(`${name} returned HTTP ${status}.${more}`, 'server', status);
 }
 
-export async function generateText(s: LlmSettings, system: string, turns: ChatTurn[], signal?: AbortSignal, deps: LlmDeps = {}): Promise<string> {
-  if (!s.apiKey.trim()) throw new LlmError('Add your API key in AI settings first.', 'config');
-  if (!s.model.trim()) throw new LlmError('Pick a model in AI settings first.', 'config');
-  if (turns.length === 0) throw new LlmError('Nothing to send.', 'config');
-  if (signal?.aborted) throw new LlmError('Cancelled.', 'aborted');
+function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new LlmError('Cancelled.', 'aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new LlmError('Cancelled.', 'aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function callOnce(s: LlmSettings, system: string, turns: ChatTurn[], signal: AbortSignal | undefined, deps: LlmDeps): Promise<string> {
   const f = deps.fetch ?? globalThis.fetch.bind(globalThis);
   const timeoutMs = deps.timeoutMs ?? LLM_TIMEOUT_MS;
   const req = buildRequest(s, system, turns);
@@ -198,6 +221,45 @@ export async function generateText(s: LlmSettings, system: string, turns: ChatTu
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+export async function generateText(s: LlmSettings, system: string, turns: ChatTurn[], signal?: AbortSignal, deps: LlmDeps = {}): Promise<string> {
+  if (!s.apiKey.trim()) throw new LlmError('Add your API key in AI settings first.', 'config');
+  if (!s.model.trim()) throw new LlmError('Pick a model in AI settings first.', 'config');
+  if (turns.length === 0) throw new LlmError('Nothing to send.', 'config');
+  if (signal?.aborted) throw new LlmError('Cancelled.', 'aborted');
+
+  const retryDelay = deps.retryDelayMs ?? 600;
+  const primaryModel = s.model.trim();
+  const modelsToTry =
+    s.provider === 'gemini' && deps.fallbackModels !== false
+      ? [primaryModel, ...MODEL_PRESETS.gemini.filter((m) => m !== primaryModel)]
+      : [primaryModel];
+
+  let lastErr: unknown;
+  for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+    const model = modelsToTry[mIdx]!;
+    const maxAttempts = mIdx === 0 ? 3 : 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        return await callOnce({ ...s, model }, system, turns, signal, deps);
+      } catch (e) {
+        lastErr = e;
+        if (!(e instanceof LlmError)) throw e;
+        if (e.kind === 'auth' || e.kind === 'aborted' || e.kind === 'config' || e.kind === 'rate' || e.kind === 'network') throw e;
+        const transientServer = e.kind === 'server' && (e.status === 500 || e.status === 502 || e.status === 503 || e.status === 504 || e.status === 529);
+        if (transientServer && attempt + 1 < maxAttempts) {
+          await waitAbortable(retryDelay * (attempt + 1), signal);
+          continue;
+        }
+        // On Gemini, fall back to a known stable Flash model when the selected model is unknown (404) or persistently overloaded (5xx)
+        const canFallbackModel = s.provider === 'gemini' && mIdx + 1 < modelsToTry.length && (e.status === 404 || transientServer);
+        if (canFallbackModel) break;
+        throw e;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- extractCode
