@@ -1,10 +1,17 @@
 /* ZeroTerminal design tokens. Dark is the default; light via [data-theme="light"]. */
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/plus-jakarta-sans';
+@import '@fontsource-variable/dm-sans';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource-variable/manrope';
 
 :root {
-  --font-ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-num: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Trebuchet MS', sans-serif;
+  --font-num: var(--font-ui);
 
   --bg: #0a0d13;
   --bg-elev: #0f131b;
@@ -36,6 +43,23 @@
   --ring: 0 0 0 2px rgba(46, 230, 176, 0.45);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   color-scheme: dark;
+}
+
+:root[data-font='jakarta'] {
+  --font-ui: 'Plus Jakarta Sans Variable', system-ui, -apple-system, sans-serif;
+  --font-num: var(--font-ui);
+}
+:root[data-font='dm'] {
+  --font-ui: 'DM Sans Variable', system-ui, -apple-system, sans-serif;
+  --font-num: var(--font-ui);
+}
+:root[data-font='ibm'] {
+  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-num: var(--font-ui);
+}
+:root[data-font='manrope'] {
+  --font-ui: 'Manrope Variable', system-ui, -apple-system, sans-serif;
+  --font-num: var(--font-ui);
 }
 
 :root[data-theme='light'] {

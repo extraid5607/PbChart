@@ -7,7 +7,7 @@ import { formatPct, formatPrice } from '../chart/format';
 import { getBuiltin } from '../indicators/registry';
 import type { Alert } from '../engine/alerts';
 import type { Quote } from '../types';
-import { createWatchlist, defaultWorkspace, deleteWatchlist, mutate, patchWorkspace, renameWatchlist, reorderWatch, selectWatchlist, toggleWatch, updatePanel, workspace, type SyncState } from '../state/workspace';
+import { createWatchlist, defaultWorkspace, deleteWatchlist, FONT_OPTIONS, mutate, patchWorkspace, renameWatchlist, reorderWatch, selectWatchlist, toggleWatch, updatePanel, workspace, type FontId, type SyncState } from '../state/workspace';
 import { alertList, engine, firedLog } from './alertsRuntime';
 import { alertDraft, data, dialog, goWatchlist, installPrompt, openChart, openSearch, setPanelSymbol, sideTab, triggerInstall, useProviderStatus, useSymbol } from './store';
 import { FeedBadge, MenuItem, Popover, usePopover } from './ui';
@@ -378,6 +378,20 @@ function SettingsPanel() {
           <button class={ws.theme === 'light' ? 'on' : ''} onClick={() => patchWorkspace({ theme: 'light' })}>
             <Sun size={13} /> Light
           </button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Font style</label>
+        <select class="select" value={ws.font} onChange={(e) => patchWorkspace({ font: (e.currentTarget as HTMLSelectElement).value as FontId })}>
+          {FONT_OPTIONS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+        <div class="num" style="display:flex;justify-content:space-between;padding:6px 10px;border-radius:7px;background:var(--panel-2);border:1px solid var(--border);font-size:13px;font-weight:700">
+          <span>BTCUSDT</span>
+          <span>60,104.57 <span class="up">+1.96%</span></span>
         </div>
       </div>
       <div class="field">

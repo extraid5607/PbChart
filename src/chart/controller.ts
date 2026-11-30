@@ -213,12 +213,15 @@ export class ChartController {
     const cs = this.cs ?? DEFAULT_CHART_SETTINGS;
     const chStyle = LS_MAP[cs.crosshairStyle] ?? LineStyle.Dashed;
     const chColor = cs.crosshairColor || p.crosshair;
+    const fontFamily =
+      (typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() : '') ||
+      "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
     return {
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: cs.bgColor || p.bg },
         textColor: p.text,
-        fontFamily: "'Inter Variable', system-ui, sans-serif",
+        fontFamily,
         fontSize: 11,
         attributionLogo: false,
         panes: { separatorColor: p.border, separatorHoverColor: p.accent, enableResize: true },

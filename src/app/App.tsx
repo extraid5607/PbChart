@@ -67,14 +67,15 @@ export function App() {
     };
   }, [activeSymId]);
 
-  // theme: set the attribute first, then let each chart re-read the CSS variables
+  // theme + font: set the attributes first, then let each chart re-read CSS variables
   useEffect(() => {
     document.documentElement.dataset.theme = ws.theme;
+    document.documentElement.dataset.font = ws.font;
     const id = requestAnimationFrame(() => {
       for (const c of controllers.values()) c.applyTheme();
     });
     return () => cancelAnimationFrame(id);
-  }, [ws.theme]);
+  }, [ws.theme, ws.font]);
 
   useEffect(() => startAlertRuntime(), []);
   useEffect(() => initSmartHistory(), []);

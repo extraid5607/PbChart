@@ -18,6 +18,14 @@ export const LAYOUTS: Record<LayoutId, { panels: number; label: string }> = {
   '6': { panels: 6, label: '3 × 2' },
 };
 export type ThemeId = 'dark' | 'light';
+export type FontId = 'system' | 'jakarta' | 'dm' | 'ibm' | 'manrope';
+export const FONT_OPTIONS: Array<{ id: FontId; label: string }> = [
+  { id: 'system', label: 'System Sans (TradingView Classic)' },
+  { id: 'jakarta', label: 'Plus Jakarta Sans (Modern Fintech)' },
+  { id: 'dm', label: 'DM Sans (Exchange Geometric)' },
+  { id: 'ibm', label: 'IBM Plex Sans (Institutional)' },
+  { id: 'manrope', label: 'Manrope (Mobile Native Clean)' },
+];
 export type Magnet = 'off' | 'weak' | 'strong';
 
 export interface PanelState {
@@ -125,6 +133,7 @@ export interface Workspace {
   active: string;
   sync: SyncState;
   theme: ThemeId;
+  font: FontId;
   /** 'local' = browser time zone, otherwise an IANA zone like Asia/Kolkata */
   tz: string;
   watchlist: string[];
@@ -184,6 +193,7 @@ export function defaultWorkspace(): Workspace {
     active: p.id,
     sync: { crosshair: true, time: false, symbol: false, interval: false },
     theme: 'dark',
+    font: 'system',
     tz: 'local',
     watchlist: [...DEFAULT_WATCHLIST],
     watchlists: [{ id: 'default', name: 'Watchlist', symbols: [...DEFAULT_WATCHLIST] }],
@@ -305,6 +315,7 @@ export function normalizeWorkspace(raw: unknown): Workspace {
       interval: syncRaw.interval === true,
     },
     theme: raw.theme === 'light' ? 'light' : 'dark',
+    font: raw.font === 'jakarta' || raw.font === 'dm' || raw.font === 'ibm' || raw.font === 'manrope' ? raw.font : 'system',
     tz: typeof raw.tz === 'string' && raw.tz.length < 64 ? raw.tz : 'local',
     watchlist: activeSyms,
     watchlists,

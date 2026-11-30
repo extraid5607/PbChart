@@ -9,6 +9,7 @@ import { activeController, installPrompt, type BeforeInstallPromptEvent } from '
 
 initWorkspace();
 document.documentElement.dataset.theme = workspace.value.theme;
+document.documentElement.dataset.font = workspace.value.font;
 
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
