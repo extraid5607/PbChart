@@ -484,7 +484,7 @@ export function Sidebar() {
   void Settings;
   void Bell;
   return (
-    <aside class={`side${tab ? '' : ' closed'}`} aria-label="Side panel">
+    <aside class={`side${tab ? '' : ' closed'}${tab === 'oi' ? ' oi-wide' : ''}`} aria-label="Side panel">
       {tab === 'oi' || tab === 'alerts' || tab === 'settings' ? (
         <div style="display:flex;align-items:center;padding:8px 10px 8px 12px;border-bottom:1px solid var(--border);gap:8px">
           <span class="menu-title" style="padding:0;flex:1">

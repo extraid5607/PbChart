@@ -14,8 +14,8 @@ const INDEX_CHOICES: Array<{ id: string; label: string }> = [
   { id: 'BSE:BANKEX', label: 'BANKEX' },
 ];
 
-type MetricMode = 'total' | 'chg';
-type StrikeSpan = 10 | 20 | 0;
+type ViewMode = 'both' | 'total' | 'chg';
+type StrikeSpan = 8 | 12 | 0;
 
 export function formatOiCount(n: number): string {
   const abs = Math.abs(n);
@@ -26,10 +26,19 @@ export function formatOiCount(n: number): string {
   return String(Math.round(abs));
 }
 
+export function formatOiAxis(n: number): string {
+  const abs = Math.abs(n);
+  if (abs === 0) return '0';
+  const sign = n < 0 ? '−' : '';
+  if (abs >= 1e7) return `${sign}${(abs / 1e7).toFixed(1)}Cr`;
+  if (abs >= 1e5) return `${sign}${(abs / 1e5).toFixed(0)}L`;
+  if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(0)}K`;
+  return `${sign}${Math.round(abs)}`;
+}
+
 export function formatOiSigned(n: number): string {
   if (!Number.isFinite(n) || n === 0) return '0';
-  const sign = n > 0 ? '+' : '−';
-  return `${sign}${formatOiCount(n)}`;
+  return `${n > 0 ? '+' : '−'}${formatOiCount(n)}`;
 }
 
 function atmStrikeOf(strikes: OptionChainStrike[], spot: number): number {
@@ -47,25 +56,234 @@ function atmStrikeOf(strikes: OptionChainStrike[], spot: number): number {
   return best;
 }
 
+function niceCeil(v: number): number {
+  if (v <= 0) return 1;
+  const pow = 10 ** Math.floor(Math.log10(v));
+  const f = v / pow;
+  const step = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+  return step * pow;
+}
+
+/** Spot X coordinate interpolated smoothly across sorted strikes. */
+function spotXCoord(strikes: OptionChainStrike[], spot: number, plotX: number, colW: number): number | null {
+  if (!(spot > 0) || strikes.length === 0) return null;
+  if (spot <= strikes[0]!.strike) return plotX + colW * 0.5;
+  const lastIdx = strikes.length - 1;
+  if (spot >= strikes[lastIdx]!.strike) return plotX + lastIdx * colW + colW * 0.5;
+  for (let i = 0; i < lastIdx; i++) {
+    const a = strikes[i]!.strike;
+    const b = strikes[i + 1]!.strike;
+    if (spot >= a && spot <= b) {
+      const frac = b > a ? (spot - a) / (b - a) : 0;
+      return plotX + (i + frac + 0.5) * colW;
+    }
+  }
+  return null;
+}
+
+interface ChartProps {
+  variant: 'total' | 'chg';
+  strikes: OptionChainStrike[];
+  spot: number;
+  atm: number;
+  hoveredStrike: number | null;
+  onHoverStrike: (strike: number | null) => void;
+}
+
+function StrikeOiChart({ variant, strikes, spot, atm, hoveredStrike, onHoverStrike }: ChartProps) {
+  const isChg = variant === 'chg';
+  const yAxisW = 46;
+  const padR = 10;
+  const padT = 18;
+  const padB = 28;
+  const plotH = 148;
+  const minColW = strikes.length <= 18 ? 28 : 26;
+  const svgW = Math.max(460, yAxisW + strikes.length * minColW + padR);
+  const colW = (svgW - yAxisW - padR) / Math.max(1, strikes.length);
+  const svgH = padT + plotH + padB;
+
+  let maxPos = 0;
+  let maxNeg = 0;
+  for (const s of strikes) {
+    const pe = isChg ? s.peOiChg : s.peOi;
+    const ce = isChg ? s.ceOiChg : s.ceOi;
+    if (pe > maxPos) maxPos = pe;
+    if (ce > maxPos) maxPos = ce;
+    if (pe < 0 && -pe > maxNeg) maxNeg = -pe;
+    if (ce < 0 && -ce > maxNeg) maxNeg = -ce;
+  }
+  const topScale = niceCeil(Math.max(1, maxPos));
+  const botScale = maxNeg > 0 ? niceCeil(maxNeg) : 0;
+  const spanTotal = topScale + botScale;
+  const zeroY = padT + (topScale / spanTotal) * plotH;
+
+  const yOf = (val: number) => padT + ((topScale - val) / spanTotal) * plotH;
+  const ticks = botScale > 0 ? [topScale, topScale * 0.5, 0, -botScale * 0.5, -botScale] : [topScale, topScale * 0.5, 0];
+
+  const spotX = spotXCoord(strikes, spot, yAxisW, colW);
+  const barGap = Math.max(1.5, Math.min(3, colW * 0.08));
+  const barW = Math.max(4, Math.min(13, (colW - barGap * 3) / 2));
+
+  const labelEvery = strikes.length > 26 ? 3 : strikes.length > 16 ? 2 : 1;
+  const activeStrike = hoveredStrike ?? atm;
+  const activeRow = strikes.find((s) => s.strike === activeStrike) ?? strikes[Math.floor(strikes.length / 2)];
+
+  return (
+    <div class="oi-chart-card">
+      <div class="oi-chart-head">
+        <span class="oi-chart-title">{isChg ? 'OI Change (Today)' : 'Open Interest (Total)'}</span>
+        <div class="oi-legend">
+          <span class="oi-leg-item">
+            <i class="oi-dot pe" /> Put OI
+          </span>
+          <span class="oi-leg-item">
+            <i class="oi-dot ce" /> Call OI
+          </span>
+        </div>
+      </div>
+
+      {activeRow && (
+        <div class="oi-tip-bar num">
+          <span class="oi-tip-k">Strike {activeRow.strike.toLocaleString('en-IN')}</span>
+          <span class="up">
+            PE: {isChg ? formatOiSigned(activeRow.peOiChg) : formatOiCount(activeRow.peOi)}
+            {isChg ? '' : ` (${formatOiSigned(activeRow.peOiChg)})`}
+          </span>
+          <span class="dn">
+            CE: {isChg ? formatOiSigned(activeRow.ceOiChg) : formatOiCount(activeRow.ceOi)}
+            {isChg ? '' : ` (${formatOiSigned(activeRow.ceOiChg)})`}
+          </span>
+        </div>
+      )}
+
+      <div class="oi-chart-scroll">
+        <svg
+          class="oi-svg"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          width={svgW}
+          height={svgH}
+          role="img"
+          aria-label={isChg ? 'Horizontal Strike OI Change Chart' : 'Horizontal Strike Open Interest Chart'}
+          onPointerLeave={() => onHoverStrike(null)}>
+          {/* Y-axis horizontal gridlines */}
+          {ticks.map((t, idx) => {
+            const y = yOf(t);
+            const isZero = t === 0;
+            return (
+              <g key={idx}>
+                <line
+                  x1={yAxisW}
+                  x2={svgW - padR}
+                  y1={y}
+                  y2={y}
+                  class={isZero ? 'oi-zero-line' : 'oi-grid-line'}
+                />
+                <text x={yAxisW - 5} y={y + 3} text-anchor="end" class="oi-axis-txt">
+                  {formatOiAxis(t)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Grouped vertical bars per strike: PUT first (left), CALL second (right) */}
+          {strikes.map((s, i) => {
+            const cx = yAxisW + i * colW + colW * 0.5;
+            const peVal = isChg ? s.peOiChg : s.peOi;
+            const ceVal = isChg ? s.ceOiChg : s.ceOi;
+            const peY = yOf(peVal);
+            const ceY = yOf(ceVal);
+            const peTop = Math.min(peY, zeroY);
+            const peH = Math.max(peVal !== 0 ? 1.5 : 0, Math.abs(zeroY - peY));
+            const ceTop = Math.min(ceY, zeroY);
+            const ceH = Math.max(ceVal !== 0 ? 1.5 : 0, Math.abs(zeroY - ceY));
+            const peX = cx - barGap * 0.5 - barW;
+            const ceX = cx + barGap * 0.5;
+            const isActive = s.strike === activeStrike;
+            const isAtm = s.strike === atm;
+            const showTick = i % labelEvery === 0 || isAtm || isActive;
+
+            return (
+              <g
+                key={s.strike}
+                onPointerEnter={() => onHoverStrike(s.strike)}
+                onClick={() => onHoverStrike(s.strike)}
+                style="cursor:crosshair">
+                <rect
+                  x={yAxisW + i * colW}
+                  y={padT}
+                  width={colW}
+                  height={plotH}
+                  class={isActive ? 'oi-col-hit active' : 'oi-col-hit'}
+                />
+                {/* Put OI Bar FIRST */}
+                {peH > 0 && (
+                  <rect
+                    x={peX}
+                    y={peTop}
+                    width={barW}
+                    height={peH}
+                    rx={1.5}
+                    class={`oi-vbar pe${peVal < 0 ? ' neg' : ''}`}
+                  />
+                )}
+                {/* Call OI Bar SECOND */}
+                {ceH > 0 && (
+                  <rect
+                    x={ceX}
+                    y={ceTop}
+                    width={barW}
+                    height={ceH}
+                    rx={1.5}
+                    class={`oi-vbar ce${ceVal < 0 ? ' neg' : ''}`}
+                  />
+                )}
+                {showTick && (
+                  <text
+                    x={cx}
+                    y={padT + plotH + 15}
+                    text-anchor="middle"
+                    class={`oi-axis-txt${isAtm ? ' atm' : isActive ? ' active' : ''}`}>
+                    {s.strike}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Spot price dashed line */}
+          {spotX !== null && (
+            <g class="oi-spot-group">
+              <line x1={spotX} x2={spotX} y1={padT - 2} y2={padT + plotH} class="oi-spot-line" />
+              <rect x={Math.min(svgW - padR - 54, Math.max(yAxisW, spotX - 27))} y={2} width={54} height={14} rx={4} class="oi-spot-pill" />
+              <text x={Math.min(svgW - padR - 27, Math.max(yAxisW + 27, spotX))} y={12} text-anchor="middle" class="oi-spot-txt">
+                {spot.toLocaleString('en-IN', { maximumFractionDigits: 1 })}
+              </text>
+            </g>
+          )}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 export function OpenInterestPanel() {
   const activePanel = workspace.value.panels.find((p) => p.id === workspace.value.active) ?? workspace.value.panels[0];
   const activeSym = useSymbol(activePanel?.symbolId ?? '');
 
-  // If the active chart symbol is an Indian symbol (index or stock), offer it in the picker
   const [symId, setSymId] = useState<string>(() => {
     const s = activeSym;
     if (s?.provider === 'india' && s.exchange !== 'GIFT' && s.kind !== 'future') return s.id;
     return 'NSE:NIFTY';
   });
   const [expiry, setExpiry] = useState<string>('');
-  const [mode, setMode] = useState<MetricMode>('total');
-  const [span, setSpan] = useState<StrikeSpan>(10);
+  const [view, setView] = useState<ViewMode>('both');
+  const [span, setSpan] = useState<StrikeSpan>(8);
   const [snap, setSnap] = useState<OpenInterestSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<{ code: string; message: string } | null>(null);
+  const [hoveredStrike, setHoveredStrike] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
 
-  // Sync automatically if user switches to a known Indian index on the chart
   useEffect(() => {
     if (activeSym?.provider === 'india' && activeSym.exchange !== 'GIFT' && activeSym.kind !== 'future') {
       setSymId(activeSym.id);
@@ -73,7 +291,6 @@ export function OpenInterestPanel() {
     }
   }, [activeSym?.id]);
 
-  // Re-fetch automatically when broker session state changes (e.g. user connects Upstox/Groww)
   useEffect(() => {
     return data.india.client.onChange(() => setTick((t) => t + 1));
   }, []);
@@ -113,8 +330,8 @@ export function OpenInterestPanel() {
     return INDEX_CHOICES;
   }, [activeSym?.id, activeSym?.ticker, activeSym?.provider, activeSym?.exchange, activeSym?.kind]);
 
-  const { visibleStrikes, atm, maxVal } = useMemo(() => {
-    if (!snap || snap.strikes.length === 0) return { visibleStrikes: [] as OptionChainStrike[], atm: 0, maxVal: 1 };
+  const { visibleStrikes, atm } = useMemo(() => {
+    if (!snap || snap.strikes.length === 0) return { visibleStrikes: [] as OptionChainStrike[], atm: 0 };
     const atmVal = atmStrikeOf(snap.strikes, snap.spot);
     let rows = snap.strikes;
     if (span > 0 && rows.length > span * 2 + 1) {
@@ -124,15 +341,8 @@ export function OpenInterestPanel() {
       const end = Math.min(rows.length, center + span + 1);
       rows = rows.slice(start, end);
     }
-    let m = 1;
-    for (const s of rows) {
-      const ceV = mode === 'total' ? s.ceOi : Math.abs(s.ceOiChg);
-      const peV = mode === 'total' ? s.peOi : Math.abs(s.peOiChg);
-      if (ceV > m) m = ceV;
-      if (peV > m) m = peV;
-    }
-    return { visibleStrikes: rows, atm: atmVal, maxVal: m };
-  }, [snap, mode, span]);
+    return { visibleStrikes: rows, atm: atmVal };
+  }, [snap, span]);
 
   const needsBroker = err?.code === 'broker_required' || err?.code === 'oi_unsupported' || err?.code === 'login_required';
   const netOiChg = snap ? snap.totalPeOiChg - snap.totalCeOiChg : 0;
@@ -150,6 +360,7 @@ export function OpenInterestPanel() {
               onClick={() => {
                 setSymId(c.id);
                 setExpiry('');
+                setHoveredStrike(null);
               }}>
               {c.label}
             </button>
@@ -172,20 +383,23 @@ export function OpenInterestPanel() {
           </select>
 
           <div class="seg oi-mode">
-            <button class={mode === 'total' ? 'on' : ''} onClick={() => setMode('total')}>
+            <button class={view === 'both' ? 'on' : ''} onClick={() => setView('both')}>
+              Both
+            </button>
+            <button class={view === 'total' ? 'on' : ''} onClick={() => setView('total')}>
               Total OI
             </button>
-            <button class={mode === 'chg' ? 'on' : ''} onClick={() => setMode('chg')}>
+            <button class={view === 'chg' ? 'on' : ''} onClick={() => setView('chg')}>
               OI Chg
             </button>
           </div>
 
           <div class="seg oi-span">
-            <button class={span === 10 ? 'on' : ''} onClick={() => setSpan(10)} title="ATM +/- 10 strikes">
-              ±10
+            <button class={span === 8 ? 'on' : ''} onClick={() => setSpan(8)} title="ATM +/- 8 strikes">
+              ±8
             </button>
-            <button class={span === 20 ? 'on' : ''} onClick={() => setSpan(20)} title="ATM +/- 20 strikes">
-              ±20
+            <button class={span === 12 ? 'on' : ''} onClick={() => setSpan(12)} title="ATM +/- 12 strikes">
+              ±12
             </button>
             <button class={span === 0 ? 'on' : ''} onClick={() => setSpan(0)} title="All strikes">
               All
@@ -217,19 +431,20 @@ export function OpenInterestPanel() {
 
       {snap && (
         <>
+          {/* PUT OI FIRST, then CALL OI */}
           <div class="oi-kpis">
-            <div class="oi-kpi">
+            <div class="oi-kpi pe">
+              <span class="oi-k-lbl">Total Put OI</span>
+              <span class="oi-k-val up num">{formatOiCount(snap.totalPeOi)}</span>
+              <span class={`oi-k-sub num ${snap.totalPeOiChg >= 0 ? 'up' : 'dn'}`}>Chg {formatOiSigned(snap.totalPeOiChg)}</span>
+            </div>
+            <div class="oi-kpi ce">
               <span class="oi-k-lbl">Total Call OI</span>
               <span class="oi-k-val dn num">{formatOiCount(snap.totalCeOi)}</span>
               <span class={`oi-k-sub num ${snap.totalCeOiChg >= 0 ? 'dn' : 'up'}`}>Chg {formatOiSigned(snap.totalCeOiChg)}</span>
             </div>
             <div class="oi-kpi">
-              <span class="oi-k-lbl">Total Put OI</span>
-              <span class="oi-k-val up num">{formatOiCount(snap.totalPeOi)}</span>
-              <span class={`oi-k-sub num ${snap.totalPeOiChg >= 0 ? 'up' : 'dn'}`}>Chg {formatOiSigned(snap.totalPeOiChg)}</span>
-            </div>
-            <div class="oi-kpi">
-              <span class="oi-k-lbl">Total OI (CE+PE)</span>
+              <span class="oi-k-lbl">Total OI (PE+CE)</span>
               <span class="oi-k-val num">{formatOiCount(totalOi)}</span>
               <span class="oi-k-sub num muted">Chg {formatOiSigned(totalOiChg)}</span>
             </div>
@@ -242,49 +457,27 @@ export function OpenInterestPanel() {
             </div>
           </div>
 
-          <div class="oi-head-bar">
-            <span class="oi-hb-ce">CALL ({mode === 'total' ? 'OI / Chg' : 'OI Chg'})</span>
-            <span class="oi-hb-k">STRIKE{snap.spot > 0 ? ` · ${snap.spot.toLocaleString('en-IN', { maximumFractionDigits: 1 })}` : ''}</span>
-            <span class="oi-hb-pe">PUT ({mode === 'total' ? 'OI / Chg' : 'OI Chg'})</span>
-          </div>
-
-          <div class="oi-list" role="table" aria-label="Strike Open Interest">
-            {visibleStrikes.map((s) => {
-              const ceMain = mode === 'total' ? s.ceOi : s.ceOiChg;
-              const peMain = mode === 'total' ? s.peOi : s.peOiChg;
-              const ceWidth = Math.min(100, Math.round((Math.abs(ceMain) / maxVal) * 100));
-              const peWidth = Math.min(100, Math.round((Math.abs(peMain) / maxVal) * 100));
-              const isAtm = s.strike === atm;
-              return (
-                <div key={s.strike} class={`oi-row${isAtm ? ' atm' : ''}`} role="row">
-                  <div class="oi-side ce" role="cell">
-                    <div
-                      class={`oi-bar ce${mode === 'chg' && s.ceOiChg < 0 ? ' unwind' : ''}`}
-                      style={`width:${ceWidth}%`}
-                    />
-                    <div class="oi-cell-txt num">
-                      <span class="oi-main">{mode === 'total' ? formatOiCount(s.ceOi) : formatOiSigned(s.ceOiChg)}</span>
-                      <span class="oi-sub">{mode === 'total' ? formatOiSigned(s.ceOiChg) : `OI ${formatOiCount(s.ceOi)}`}</span>
-                    </div>
-                  </div>
-
-                  <div class={`oi-strike num${isAtm ? ' atm' : ''}`} role="cell">
-                    {s.strike.toLocaleString('en-IN')}
-                  </div>
-
-                  <div class="oi-side pe" role="cell">
-                    <div
-                      class={`oi-bar pe${mode === 'chg' && s.peOiChg < 0 ? ' unwind' : ''}`}
-                      style={`width:${peWidth}%`}
-                    />
-                    <div class="oi-cell-txt num">
-                      <span class="oi-main">{mode === 'total' ? formatOiCount(s.peOi) : formatOiSigned(s.peOiChg)}</span>
-                      <span class="oi-sub">{mode === 'total' ? formatOiSigned(s.peOiChg) : `OI ${formatOiCount(s.peOi)}`}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+          <div class="oi-charts-wrap">
+            {(view === 'both' || view === 'chg') && (
+              <StrikeOiChart
+                variant="chg"
+                strikes={visibleStrikes}
+                spot={snap.spot}
+                atm={atm}
+                hoveredStrike={hoveredStrike}
+                onHoverStrike={setHoveredStrike}
+              />
+            )}
+            {(view === 'both' || view === 'total') && (
+              <StrikeOiChart
+                variant="total"
+                strikes={visibleStrikes}
+                spot={snap.spot}
+                atm={atm}
+                hoveredStrike={hoveredStrike}
+                onHoverStrike={setHoveredStrike}
+              />
+            )}
           </div>
 
           <div class="oi-foot muted">
@@ -294,9 +487,7 @@ export function OpenInterestPanel() {
         </>
       )}
 
-      {!snap && !err && loading && (
-        <div class="oi-loading muted">Loading Option Chain Open Interest…</div>
-      )}
+      {!snap && !err && loading && <div class="oi-loading muted">Loading Option Chain Open Interest…</div>}
     </div>
   );
 }
