@@ -23,6 +23,7 @@ import { columns, keepCsvLines, parseCsv } from './csv';
 import { BrokerError } from './errors';
 import { checkCandleTimes } from './guard';
 import { GrowwPoller } from './growwPoll';
+import { lookupPrevOi, sharedPrevOi } from './bhavcopy';
 import { callJson, detailOf, fetchBytes } from './http';
 import { candleList, candleRow } from './kotak';
 import { buildOpenInterestSnapshot, normalizeExpiryDate, sortUpcomingExpiries } from './oi';
@@ -362,7 +363,11 @@ export const growwBroker: BrokerDef = {
         const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
         await bucket.take();
         const path = `/v1/option-chain/exchange/${encodeURIComponent(rec.exchange)}/underlying/${encodeURIComponent(rec.ticker)}?expiry_date=${encodeURIComponent(targetExpiry)}`;
-        const j = (await get(path, 'Groww option chain')) as {
+        const [jRaw, prevOiMap] = await Promise.all([
+          get(path, 'Groww option chain'),
+          sharedPrevOi.get(ctx.now(), ctx.fetchImpl),
+        ]);
+        const j = jRaw as {
           payload?: Record<string, unknown>;
           strikes?: Record<string, unknown>;
           underlying_ltp?: unknown;
@@ -393,7 +398,9 @@ export const growwBroker: BrokerDef = {
           if (direct !== undefined && direct !== null && Number.isFinite(Number(direct))) return Number(direct);
           const prev = leg.prev_open_interest ?? leg.prev_oi;
           if (prev !== undefined && prev !== null && Number.isFinite(Number(prev))) return oi - Number(prev);
-          // When Groww omits prev_oi / oi_change, track changes from first observation in this session
+          const bhavPrev = lookupPrevOi(prevOiMap, rec.exchange, rec.ticker, targetExpiry, strike, side === 'ce' ? 'CE' : 'PE');
+          if (bhavPrev !== undefined) return oi - bhavPrev;
+          // Fallback to session baseline when neither broker nor EOD archive has prev_oi
           const prevEntry = base!.get(strike);
           if (!prevEntry) {
             base!.set(strike, { ce: side === 'ce' ? oi : 0, pe: side === 'pe' ? oi : 0 });

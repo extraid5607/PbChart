@@ -15,7 +15,7 @@ const INDEX_CHOICES: Array<{ id: string; label: string }> = [
 ];
 
 type ViewMode = 'both' | 'total' | 'chg';
-type StrikeSpan = 8 | 12 | 0;
+type StrikeSpan = 5 | 10 | 15 | 20 | 0;
 
 export function formatOiCount(n: number): string {
   const abs = Math.abs(n);
@@ -97,7 +97,7 @@ function StrikeOiChart({ variant, strikes, spot, atm, hoveredStrike, onHoverStri
   const padT = 18;
   const padB = 28;
   const plotH = 148;
-  const minColW = strikes.length <= 18 ? 28 : 26;
+  const minColW = strikes.length <= 21 ? 22 : 24;
   const svgW = Math.max(460, yAxisW + strikes.length * minColW + padR);
   const colW = (svgW - yAxisW - padR) / Math.max(1, strikes.length);
   const svgH = padT + plotH + padB;
@@ -159,6 +159,7 @@ function StrikeOiChart({ variant, strikes, spot, atm, hoveredStrike, onHoverStri
       <div class="oi-chart-scroll">
         <svg
           class="oi-svg"
+          style={`min-width:${svgW}px`}
           viewBox={`0 0 ${svgW} ${svgH}`}
           width={svgW}
           height={svgH}
@@ -277,7 +278,7 @@ export function OpenInterestPanel() {
   });
   const [expiry, setExpiry] = useState<string>('');
   const [view, setView] = useState<ViewMode>('both');
-  const [span, setSpan] = useState<StrikeSpan>(8);
+  const [span, setSpan] = useState<StrikeSpan>(10);
   const [snap, setSnap] = useState<OpenInterestSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<{ code: string; message: string } | null>(null);
@@ -300,7 +301,7 @@ export function OpenInterestPanel() {
     const load = async (initial: boolean) => {
       if (initial) setLoading(true);
       try {
-        const res = await data.india.openInterest(symId, expiry || undefined);
+        const res = await data.india.openInterest(symId, expiry || undefined, span);
         if (!alive) return;
         setSnap(res);
         setErr(null);
@@ -321,7 +322,7 @@ export function OpenInterestPanel() {
       alive = false;
       clearInterval(id);
     };
-  }, [symId, expiry, tick]);
+  }, [symId, expiry, span, tick]);
 
   const choices = useMemo(() => {
     if (activeSym?.provider === 'india' && activeSym.exchange !== 'GIFT' && activeSym.kind !== 'future' && !INDEX_CHOICES.some((c) => c.id === activeSym.id)) {
@@ -330,8 +331,14 @@ export function OpenInterestPanel() {
     return INDEX_CHOICES;
   }, [activeSym?.id, activeSym?.ticker, activeSym?.provider, activeSym?.exchange, activeSym?.kind]);
 
-  const { visibleStrikes, atm } = useMemo(() => {
-    if (!snap || snap.strikes.length === 0) return { visibleStrikes: [] as OptionChainStrike[], atm: 0 };
+  const { visibleStrikes, atm, totals } = useMemo(() => {
+    if (!snap || snap.strikes.length === 0) {
+      return {
+        visibleStrikes: [] as OptionChainStrike[],
+        atm: 0,
+        totals: { peOi: 0, ceOi: 0, peChg: 0, ceChg: 0, totalOi: 0, totalChg: 0, netChg: 0, pcr: 0, maxPain: 0 },
+      };
+    }
     const atmVal = atmStrikeOf(snap.strikes, snap.spot);
     let rows = snap.strikes;
     if (span > 0 && rows.length > span * 2 + 1) {
@@ -341,13 +348,47 @@ export function OpenInterestPanel() {
       const end = Math.min(rows.length, center + span + 1);
       rows = rows.slice(start, end);
     }
-    return { visibleStrikes: rows, atm: atmVal };
+    let peOi = 0;
+    let ceOi = 0;
+    let peChg = 0;
+    let ceChg = 0;
+    for (const s of rows) {
+      peOi += s.peOi;
+      ceOi += s.ceOi;
+      peChg += s.peOiChg;
+      ceChg += s.ceOiChg;
+    }
+    let bestPain = rows[0]!.strike;
+    let bestLoss = Infinity;
+    for (const cand of rows) {
+      let loss = 0;
+      for (const r of rows) {
+        if (cand.strike > r.strike && r.ceOi > 0) loss += (cand.strike - r.strike) * r.ceOi;
+        if (cand.strike < r.strike && r.peOi > 0) loss += (r.strike - cand.strike) * r.peOi;
+      }
+      if (loss < bestLoss) {
+        bestLoss = loss;
+        bestPain = cand.strike;
+      }
+    }
+    return {
+      visibleStrikes: rows,
+      atm: atmVal,
+      totals: {
+        peOi,
+        ceOi,
+        peChg,
+        ceChg,
+        totalOi: peOi + ceOi,
+        totalChg: peChg + ceChg,
+        netChg: peChg - ceChg,
+        pcr: ceOi > 0 ? peOi / ceOi : 0,
+        maxPain: bestPain,
+      },
+    };
   }, [snap, span]);
 
   const needsBroker = err?.code === 'broker_required' || err?.code === 'oi_unsupported' || err?.code === 'login_required';
-  const netOiChg = snap ? snap.totalPeOiChg - snap.totalCeOiChg : 0;
-  const totalOi = snap ? snap.totalCeOi + snap.totalPeOi : 0;
-  const totalOiChg = snap ? snap.totalCeOiChg + snap.totalPeOiChg : 0;
 
   return (
     <div class="oi-root">
@@ -394,16 +435,12 @@ export function OpenInterestPanel() {
             </button>
           </div>
 
-          <div class="seg oi-span">
-            <button class={span === 8 ? 'on' : ''} onClick={() => setSpan(8)} title="ATM +/- 8 strikes">
-              ±8
-            </button>
-            <button class={span === 12 ? 'on' : ''} onClick={() => setSpan(12)} title="ATM +/- 12 strikes">
-              ±12
-            </button>
-            <button class={span === 0 ? 'on' : ''} onClick={() => setSpan(0)} title="All strikes">
-              All
-            </button>
+          <div class="seg oi-span" title="Strikes above and below ATM">
+            {([5, 10, 15, 20, 0] as StrikeSpan[]).map((n) => (
+              <button key={n} class={span === n ? 'on' : ''} onClick={() => setSpan(n)}>
+                {n === 0 ? 'All' : n}
+              </button>
+            ))}
           </div>
 
           <button class="ibtn" title="Refresh OI now" aria-label="Refresh Open Interest" onClick={() => setTick((t) => t + 1)}>
@@ -431,28 +468,28 @@ export function OpenInterestPanel() {
 
       {snap && (
         <>
-          {/* PUT OI FIRST, then CALL OI */}
+          {/* PUT OI FIRST, then CALL OI — scoped strictly to selected strike range */}
           <div class="oi-kpis">
             <div class="oi-kpi pe">
               <span class="oi-k-lbl">Total Put OI</span>
-              <span class="oi-k-val up num">{formatOiCount(snap.totalPeOi)}</span>
-              <span class={`oi-k-sub num ${snap.totalPeOiChg >= 0 ? 'up' : 'dn'}`}>Chg {formatOiSigned(snap.totalPeOiChg)}</span>
+              <span class="oi-k-val up num">{formatOiCount(totals.peOi)}</span>
+              <span class={`oi-k-sub num ${totals.peChg >= 0 ? 'up' : 'dn'}`}>Chg {formatOiSigned(totals.peChg)}</span>
             </div>
             <div class="oi-kpi ce">
               <span class="oi-k-lbl">Total Call OI</span>
-              <span class="oi-k-val dn num">{formatOiCount(snap.totalCeOi)}</span>
-              <span class={`oi-k-sub num ${snap.totalCeOiChg >= 0 ? 'dn' : 'up'}`}>Chg {formatOiSigned(snap.totalCeOiChg)}</span>
+              <span class="oi-k-val dn num">{formatOiCount(totals.ceOi)}</span>
+              <span class={`oi-k-sub num ${totals.ceChg >= 0 ? 'dn' : 'up'}`}>Chg {formatOiSigned(totals.ceChg)}</span>
             </div>
             <div class="oi-kpi">
               <span class="oi-k-lbl">Total OI (PE+CE)</span>
-              <span class="oi-k-val num">{formatOiCount(totalOi)}</span>
-              <span class="oi-k-sub num muted">Chg {formatOiSigned(totalOiChg)}</span>
+              <span class="oi-k-val num">{formatOiCount(totals.totalOi)}</span>
+              <span class="oi-k-sub num muted">Chg {formatOiSigned(totals.totalChg)}</span>
             </div>
             <div class="oi-kpi">
               <span class="oi-k-lbl">PCR · Max Pain</span>
-              <span class={`oi-k-val num ${snap.pcr >= 1 ? 'up' : 'dn'}`}>{snap.pcr.toFixed(2)}</span>
+              <span class={`oi-k-val num ${totals.pcr >= 1 ? 'up' : 'dn'}`}>{totals.pcr.toFixed(2)}</span>
               <span class="oi-k-sub num muted">
-                MP {snap.maxPain > 0 ? snap.maxPain.toLocaleString('en-IN') : '—'} · Net {formatOiSigned(netOiChg)}
+                MP {totals.maxPain > 0 ? totals.maxPain.toLocaleString('en-IN') : '—'} · Net {formatOiSigned(totals.netChg)}
               </span>
             </div>
           </div>
@@ -481,7 +518,9 @@ export function OpenInterestPanel() {
           </div>
 
           <div class="oi-foot muted">
-            <span>Source: {snap.broker.toUpperCase()}</span>
+            <span>
+              Source: {snap.broker.toUpperCase()} · {visibleStrikes.length} strikes
+            </span>
             <span>Updated {new Date(snap.updatedAt).toLocaleTimeString([], { hour12: false })}</span>
           </div>
         </>

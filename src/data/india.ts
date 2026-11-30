@@ -235,10 +235,11 @@ export class HubClient {
     this.socket.forceReconnect();
   }
 
-  /** Option Chain Open Interest snapshot for an Indian underlying (Upstox or Groww connected). */
-  async openInterest(sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
+  /** Option Chain Open Interest snapshot for an Indian underlying. */
+  async openInterest(sym: string, expiry?: string, span?: number): Promise<OpenInterestSnapshot> {
     const q = new URLSearchParams({ sym });
     if (expiry) q.set('expiry', expiry);
+    if (span !== undefined) q.set('span', String(span));
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), 20_000);
     let res: Response;
@@ -581,8 +582,8 @@ export class IndiaProvider implements MarketProvider {
     return this.client.subscribeDepth(sym.id, cb);
   }
 
-  openInterest(sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
-    return this.client.openInterest(sym, expiry);
+  openInterest(sym: string, expiry?: string, span?: number): Promise<OpenInterestSnapshot> {
+    return this.client.openInterest(sym, expiry, span);
   }
 
   private startStatusTimer(): void {

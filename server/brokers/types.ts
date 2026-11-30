@@ -59,7 +59,7 @@ export interface BrokerLink {
   /** latest traded price of one symbol (REST) — used by /quote and as the independent reference price */
   ltp(rec: InstrumentRecord): Promise<number>;
   /** optional option-chain Open Interest summary + strike ladder for indices & F&O underlyings */
-  openInterest?(rec: InstrumentRecord, expiry?: string): Promise<OpenInterestSnapshot>;
+  openInterest?(rec: InstrumentRecord, expiry?: string, maxStrikes?: number): Promise<OpenInterestSnapshot>;
   makeUpstream(events: UpstreamEvents): UpstreamLike;
   /** UNIX ms when the broker says this login ends, if it says */
   readonly expiresAt?: number;

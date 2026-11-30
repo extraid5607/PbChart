@@ -12,6 +12,7 @@ import { TokenBucket } from '../util/bucket';
 import { registerSecret } from '../util/log';
 import { nextIst0030 } from '../util/time';
 import { BrokerError } from './errors';
+import { lookupPrevOi, sharedPrevOi } from './bhavcopy';
 import { buildOpenInterestSnapshot, OptionBaseline, pickAtmContracts, sortUpcomingExpiries } from './oi';
 import type { BrokerDef, BrokerLink, SymbolMaster, UpstreamEvents, UpstreamLike } from './types';
 
@@ -98,7 +99,7 @@ export const angelBroker: BrokerDef = {
         await src.bucket.take();
         return rest.ltp(await src.get(), rec);
       },
-      openInterest: (rec, requestedExpiry) =>
+      openInterest: (rec, requestedExpiry, maxStrikes) =>
         fetchAngelOpenInterest({
           rest,
           src,
@@ -106,7 +107,9 @@ export const angelBroker: BrokerDef = {
           master: ctx.angelMaster,
           baseline,
           now: ctx.now,
+          fetchImpl: ctx.fetchImpl,
           requestedExpiry,
+          maxStrikes,
         }),
       makeUpstream: (events: UpstreamEvents): UpstreamLike => new UpstreamWs({ cfg: ctx.cfg, log: ctx.log, tokens: () => src.get(), now: ctx.now, events }),
       close: () => src.bucket.close(),
@@ -122,9 +125,11 @@ export async function fetchAngelOpenInterest(opts: {
   master: InstrumentMaster | SymbolMaster;
   baseline: OptionBaseline;
   now: () => number;
+  fetchImpl?: typeof fetch;
   requestedExpiry?: string;
+  maxStrikes?: number;
 }): Promise<OpenInterestSnapshot> {
-  const { rest, src, rec, master, baseline, now, requestedExpiry } = opts;
+  const { rest, src, rec, master, baseline, now, fetchImpl, requestedExpiry, maxStrikes } = opts;
   const contracts =
     'optionContracts' in master && typeof (master as InstrumentMaster).optionContracts === 'function'
       ? (master as InstrumentMaster).optionContracts(rec)
@@ -139,11 +144,14 @@ export async function fetchAngelOpenInterest(opts: {
   const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
   const tokens = await src.get();
   await src.bucket.take();
-  const spot = await rest.ltp(tokens, rec).catch((e) => {
-    if (e instanceof BrokerError && e.kind === 'auth') throw e;
-    return 0;
-  });
-  const { byStrike, tokens: quoteTokens } = pickAtmContracts(contracts, targetExpiry, spot, 24);
+  const [spot, prevOiMap] = await Promise.all([
+    rest.ltp(tokens, rec).catch((e) => {
+      if (e instanceof BrokerError && e.kind === 'auth') throw e;
+      return 0;
+    }),
+    sharedPrevOi.get(now(), fetchImpl ?? fetch),
+  ]);
+  const { byStrike, tokens: quoteTokens } = pickAtmContracts(contracts, targetExpiry, spot, maxStrikes ?? 21);
   if (quoteTokens.length === 0) {
     throw new BrokerError(`No strikes found for ${rec.ticker} expiry ${targetExpiry}.`, 'bad_request');
   }
@@ -152,6 +160,11 @@ export async function fetchAngelOpenInterest(opts: {
   const rows = await rest.fullQuotes(tokens, exchSeg, quoteTokens);
   const byToken = new Map(rows.map((r) => [r.symbolToken, r]));
   const seriesKey = `${rec.id}|${targetExpiry}`;
+  const chgOf = (strike: number, opt: 'CE' | 'PE', oi: number): number => {
+    const prev = lookupPrevOi(prevOiMap, rec.exchange, rec.ticker, targetExpiry, strike, opt);
+    if (prev !== undefined) return oi - prev;
+    return baseline.diff(seriesKey, strike, opt === 'CE' ? 'ce' : 'pe', oi);
+  };
   const strikes = [];
   for (const [strike, pair] of byStrike) {
     const ceQ = pair.ce ? byToken.get(pair.ce.token) : undefined;
@@ -161,11 +174,11 @@ export async function fetchAngelOpenInterest(opts: {
     strikes.push({
       strike,
       ceOi,
-      ceOiChg: pair.ce ? baseline.diff(seriesKey, strike, 'ce', ceOi) : 0,
+      ceOiChg: pair.ce ? chgOf(strike, 'CE', ceOi) : 0,
       ceLtp: ceQ?.ltp ?? 0,
       ceVol: ceQ?.tradeVolume ?? 0,
       peOi,
-      peOiChg: pair.pe ? baseline.diff(seriesKey, strike, 'pe', peOi) : 0,
+      peOiChg: pair.pe ? chgOf(strike, 'PE', peOi) : 0,
       peLtp: peQ?.ltp ?? 0,
       peVol: peQ?.tradeVolume ?? 0,
     });

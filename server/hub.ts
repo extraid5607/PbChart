@@ -327,7 +327,7 @@ export class Hub implements ClientHost {
     }
   }
 
-  async openInterest(id: Identity, sym: string, expiry?: string): Promise<OpenInterestSnapshot> {
+  async openInterest(id: Identity, sym: string, expiry?: string, maxStrikes?: number): Promise<OpenInterestSnapshot> {
     if (expiry !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
       throw new HttpError(400, 'bad_query', 'expiry must be YYYY-MM-DD');
     }
@@ -336,7 +336,7 @@ export class Hub implements ClientHost {
       const a = this.feedAccess(id);
       if (a.state === 'ready' && a.tokens) {
         const rec = this.resolveSym(sym, undefined);
-        const key = `${this.cfg.mode}|${rec.id}|${expiry ?? 'nearest'}`;
+        const key = `${this.cfg.mode}|${rec.id}|${expiry ?? 'nearest'}|${maxStrikes ?? 'def'}`;
         const hit = this.oiSnapshots.get(key);
         if (hit) return hit;
         try {
@@ -347,7 +347,9 @@ export class Hub implements ClientHost {
             master: this.master,
             baseline: this.ownerOiBaseline,
             now: this.now,
+            fetchImpl: this.fetchImpl,
             requestedExpiry: expiry,
+            maxStrikes,
           });
           this.oiSnapshots.set(key, snap, 5_000);
           return snap;
@@ -368,11 +370,11 @@ export class Hub implements ClientHost {
       throw new HttpError(400, 'oi_unsupported', `Connected broker (${personal.link.broker}) does not expose Option Chain Open Interest here.`);
     }
     const rec = this.resolveSym(sym, personal);
-    const key = `${personal.id}|${rec.id}|${expiry ?? 'nearest'}`;
+    const key = `${personal.id}|${rec.id}|${expiry ?? 'nearest'}|${maxStrikes ?? 'def'}`;
     const hit = this.oiSnapshots.get(key);
     if (hit) return hit;
     try {
-      const snap = await personal.link.openInterest(rec, expiry);
+      const snap = await personal.link.openInterest(rec, expiry, maxStrikes);
       this.oiSnapshots.set(key, snap, 5_000);
       return snap;
     } catch (e) {

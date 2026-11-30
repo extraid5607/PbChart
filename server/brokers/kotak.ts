@@ -21,6 +21,7 @@ import { BrokerError } from './errors';
 import { checkCandleTimes } from './guard';
 import { callJson, detailOf, fetchBytes } from './http';
 import { KotakStream, SEG_NAME, isIndexToken } from './kotakStream';
+import { lookupPrevOi, sharedPrevOi } from './bhavcopy';
 import { buildOpenInterestSnapshot, normalizeExpiryDate, OptionBaseline, pickAtmContracts, sortUpcomingExpiries, type OptionContract } from './oi';
 import { guardEvents } from './priceguard';
 import { canonicalIndexTicker, ListMaster, SEG, makeRecord, recordByToken } from './symbols';
@@ -538,7 +539,7 @@ export const kotakBroker: BrokerDef = {
         if (v === undefined) throw new BrokerError(`Kotak price: ${safeText(detailOf(j) || 'unrecognised response', 120)}`, 'bad_request');
         return v;
       },
-      async openInterest(rec, requestedExpiry): Promise<OpenInterestSnapshot> {
+      async openInterest(rec, requestedExpiry, maxStrikes): Promise<OpenInterestSnapshot> {
         const foMap = await ctx.masters.get('kotak:fo-options', 12 * 3_600_000, () => loadFoContracts(ctx, base, consumerKey));
         const foSeg = rec.exchange === 'BSE' ? 'bse_fo' : 'nse_fo';
         const contracts = foMap.get(`${foSeg}:${rec.ticker.toUpperCase()}`) ?? [];
@@ -548,11 +549,14 @@ export const kotakBroker: BrokerDef = {
         );
         if (expiries.length === 0) throw new BrokerError(`No active Kotak Neo option contracts found for ${rec.ticker}.`, 'bad_request');
         const targetExpiry = requestedExpiry && expiries.includes(requestedExpiry) ? requestedExpiry : requestedExpiry ?? expiries[0]!;
-        const spot = await link.ltp(rec).catch((e) => {
-          if (e instanceof BrokerError && e.kind === 'auth') throw e;
-          return 0;
-        });
-        const { byStrike, tokens } = pickAtmContracts(contracts, targetExpiry, spot, 24);
+        const [spot, prevOiMap] = await Promise.all([
+          link.ltp(rec).catch((e) => {
+            if (e instanceof BrokerError && e.kind === 'auth') throw e;
+            return 0;
+          }),
+          sharedPrevOi.get(ctx.now(), ctx.fetchImpl),
+        ]);
+        const { byStrike, tokens } = pickAtmContracts(contracts, targetExpiry, spot, maxStrikes ?? 21);
         if (tokens.length === 0) throw new BrokerError(`No option strikes found for ${rec.ticker} (${targetExpiry}).`, 'bad_request');
 
         const quoteByTok = new Map<string, Record<string, unknown>>();
@@ -600,7 +604,8 @@ export const kotakBroker: BrokerDef = {
           } else if (o.prev_oi !== undefined && o.prev_oi !== null && Number.isFinite(Number(o.prev_oi))) {
             chg = oi - Number(o.prev_oi);
           } else {
-            chg = baseline.diff(seriesKey, c.strike, side, oi);
+            const bhavPrev = lookupPrevOi(prevOiMap, rec.exchange, rec.ticker, targetExpiry, c.strike, side === 'ce' ? 'CE' : 'PE');
+            chg = bhavPrev !== undefined ? oi - bhavPrev : baseline.diff(seriesKey, c.strike, side, oi);
           }
           return { oi, chg, ltp, vol };
         };

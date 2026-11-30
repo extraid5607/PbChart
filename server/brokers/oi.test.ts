@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { HttpError } from '../hub';
 import { createHub, type RunningHub } from '../index';
 import { silentLogger } from '../util/log';
 import { InstrumentMaster } from '../angel/instruments';
+import { parseUdiffBhavCopy, unzipFirstEntry } from './bhavcopy';
 import { buildOpenInterestSnapshot, computeMaxPain, sortUpcomingExpiries } from './oi';
 import { angelBroker } from './angel';
 import { growwBroker } from './groww';
@@ -49,6 +50,24 @@ describe('OI helpers', () => {
     expect(snap.pcr).toBe(1);
     expect(snap.maxPain).toBe(computeMaxPain(snap.strikes));
     expect(snap.maxPain).toBe(24500);
+  });
+
+  it('extracts and parses UDiFF F&O BhavCopy CSV for previous session OI', () => {
+    const csv = [
+      'TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst',
+      '2026-11-27,2026-11-27,FO,NSE,IDO,1,,NIFTY,,2026-12-01,2026-12-01,25950.00,PE,NIFTY01DEC25950PE,10,12,8,9,9,10,25900,9,630825,-725335',
+      '2026-11-27,2026-11-27,FO,NSE,IDO,2,,NIFTY,,2026-12-01,2026-12-01,25950.00,CE,NIFTY01DEC25950CE,20,24,18,22,22,20,25900,22,5144815,2132910',
+    ].join('\n');
+
+    const comp = deflateRawSync(Buffer.from(csv, 'utf8'));
+    const hdr = Buffer.alloc(30);
+    hdr.writeUInt32LE(0x04034b50, 0);
+    hdr.writeUInt16LE(8, 8);
+    hdr.writeUInt32LE(comp.length, 18);
+    const unzipped = unzipFirstEntry(Buffer.concat([hdr, comp]));
+    const parsed = parseUdiffBhavCopy(unzipped, 'NSE');
+    expect(parsed.get('NSE:NIFTY|2026-12-01|25950|PE')).toBe(630825);
+    expect(parsed.get('NSE:NIFTY|2026-12-01|25950|CE')).toBe(5144815);
   });
 });
 

@@ -223,9 +223,16 @@ export function createApp(hub: Hub): express.Express {
     noStore(res);
     const sym = req.query.sym;
     const expiry = req.query.expiry;
+    const spanRaw = req.query.span;
     if (typeof sym !== 'string') throw new HttpError(400, 'bad_query', 'sym is required');
     if (expiry !== undefined && typeof expiry !== 'string') throw new HttpError(400, 'bad_query', 'expiry must be YYYY-MM-DD');
-    res.json(await hub.openInterest(hub.identityFromHeaders(req.headers.cookie), sym, expiry));
+    let maxStrikes: number | undefined;
+    if (spanRaw !== undefined) {
+      if (typeof spanRaw !== 'string' || !/^\d{1,3}$/.test(spanRaw)) throw new HttpError(400, 'bad_query', 'span must be numeric');
+      const s = Number(spanRaw);
+      maxStrikes = s === 0 ? 120 : Math.min(120, s * 2 + 1);
+    }
+    res.json(await hub.openInterest(hub.identityFromHeaders(req.headers.cookie), sym, expiry, maxStrikes));
   });
 
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Unknown API route.')));
