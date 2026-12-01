@@ -43,7 +43,8 @@ function WatchRow({ id, current, onPick }: { id: string; current: boolean; onPic
   }, [q?.last]);
 
   const pr = sym?.precision ?? 2;
-  const pct = q?.prevClose ? ((q.last - q.prevClose) / q.prevClose) * 100 : undefined;
+  const diff = q?.prevClose ? q.last - q.prevClose : undefined;
+  const pct = diff !== undefined && q?.prevClose ? (diff / q.prevClose) * 100 : undefined;
   const ticker = sym?.ticker ?? id.split(':')[1] ?? id;
   return (
     <div class={`wl-row${current ? ' cur' : ''}`} role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => (e.key === 'Enter' ? onPick() : null)}>
@@ -52,7 +53,14 @@ function WatchRow({ id, current, onPick }: { id: string; current: boolean; onPic
         <div class="nm">{sym?.name ?? id.split(':')[0]}</div>
       </div>
       <div class={`px num${flash ? ` flash-${flash}` : ''}`}>{q ? formatPrice(q.last, pr) : '—'}</div>
-      <div class={`chg num ${pct === undefined ? 'muted' : pct >= 0 ? 'up' : 'down'}`}>{pct === undefined ? '' : formatPct(pct)}</div>
+      <div class={`chg num ${pct === undefined ? 'muted' : pct >= 0 ? 'up' : 'down'}`}>
+        {pct !== undefined && diff !== undefined ? (
+          <>
+            <div class="chg-pct">{formatPct(pct)}</div>
+            <div class="chg-amt">{`${diff >= 0 ? '+' : '−'}${formatPrice(Math.abs(diff), pr)}`}</div>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

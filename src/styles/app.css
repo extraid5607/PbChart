@@ -142,7 +142,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .wl-row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); width: 100%; text-align: left; }
 .wl-row:hover { background: var(--hover); } .wl-row.cur { background: var(--accent-soft); }
 .wl-row .sym { font-size: 14.5px; font-weight: 700; letter-spacing: 0.01em; } .wl-row .nm { color: var(--text-3); font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wl-row .px { text-align: right; min-width: 86px; font-size: 14.5px; font-weight: 700; } .wl-row .chg { text-align: right; min-width: 68px; font-size: 13.5px; font-weight: 700; }
+.wl-row .px { text-align: right; min-width: 86px; font-size: 14.5px; font-weight: 700; } .wl-row .chg { text-align: right; min-width: 68px; font-size: 13.5px; font-weight: 700; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; } .wl-row .chg-amt { font-size: 11.5px; font-weight: 600; opacity: 0.92; }
 .empty { padding: 28px 18px; text-align: center; color: var(--text-3); }
 
 /* ---------- replay bar ---------- */
