@@ -17,12 +17,13 @@ import { FeedBadge, MenuItem, Popover, usePopover } from './ui';
 
 function WatchRow({ id, current, onPick }: { id: string; current: boolean; onPick: () => void }) {
   const sym = useSymbol(id);
-  const [q, setQ] = useState<Quote | undefined>();
+  const [q, setQ] = useState<Quote | undefined>(() => (sym ? data.hub.peekQuote(sym.id) : undefined));
   const [flash, setFlash] = useState<'up' | 'down' | null>(null);
   const prev = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!sym) return;
+    setQ((cur) => cur ?? data.hub.peekQuote(sym.id));
     const h = data.hub.watchQuote(sym);
     const stop = effect(() => setQ(h.quote.value));
     return () => {
@@ -503,7 +504,12 @@ export function Sidebar() {
           </button>
         </div>
       ) : null}
-      <div class="side-body">{tab === 'watch' ? <Watchlist /> : tab === 'oi' ? <OpenInterestPanel /> : tab === 'alerts' ? <AlertsPanel /> : tab === 'settings' ? <SettingsPanel /> : null}</div>
+      <div class="side-body">
+        <div style={tab === 'watch' ? 'display:contents' : 'display:none'}>
+          <Watchlist />
+        </div>
+        {tab === 'oi' ? <OpenInterestPanel /> : tab === 'alerts' ? <AlertsPanel /> : tab === 'settings' ? <SettingsPanel /> : null}
+      </div>
       <span style="display:none">
         <Eye size={1} />
       </span>

@@ -305,6 +305,8 @@ export class DataHub {
   private series = new Map<string, ManagedSeries>();
   private disposeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private quotes = new Map<string, { sig: Signal<Quote | undefined>; refs: number; off: Unsubscribe }>();
+  private lastQuotes = new Map<string, Quote>();
+  private quoteDisposeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly providerFor: (sym: SymbolInfo) => MarketProvider) {}
 
@@ -342,11 +344,21 @@ export class DataHub {
     );
   }
 
+  peekQuote(symId: string): Quote | undefined {
+    return this.quotes.get(symId)?.sig.peek() ?? this.lastQuotes.get(symId);
+  }
+
   watchQuote(sym: SymbolInfo): QuoteHandle {
+    const pending = this.quoteDisposeTimers.get(sym.id);
+    if (pending) {
+      clearTimeout(pending);
+      this.quoteDisposeTimers.delete(sym.id);
+    }
     let q = this.quotes.get(sym.id);
     if (!q) {
-      const sig = signal<Quote | undefined>(undefined);
+      const sig = signal<Quote | undefined>(this.lastQuotes.get(sym.id));
       const off = this.providerFor(sym).subscribeQuote(sym, (v) => {
+        this.lastQuotes.set(sym.id, v);
         sig.value = v;
       });
       q = { sig, refs: 0, off };
@@ -357,11 +369,18 @@ export class DataHub {
     return {
       quote: entry.sig,
       release: () => {
-        entry.refs--;
-        if (entry.refs <= 0 && this.quotes.get(sym.id) === entry) {
-          entry.off();
-          this.quotes.delete(sym.id);
-        }
+        entry.refs = Math.max(0, entry.refs - 1);
+        if (entry.refs > 0 || this.quoteDisposeTimers.has(sym.id)) return;
+        this.quoteDisposeTimers.set(
+          sym.id,
+          setTimeout(() => {
+            this.quoteDisposeTimers.delete(sym.id);
+            if (entry.refs <= 0 && this.quotes.get(sym.id) === entry) {
+              entry.off();
+              this.quotes.delete(sym.id);
+            }
+          }, DISPOSE_GRACE_MS),
+        );
       },
     };
   }
