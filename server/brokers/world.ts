@@ -8,7 +8,14 @@ import { safeText } from '../util/log';
 import { BrokerError } from './errors';
 import { makeRecord, SEG } from './symbols';
 import type { CandleBackend } from './types';
+import { fetchTradingViewCandles, fetchTradingViewLiveQuote } from './tradingview';
 import { fetchYahooChart, parseYahooChart } from './yahoo';
+
+const WORLD_TV_MAP: Record<string, string> = {
+  'WORLD:GIFT_NIFTY': 'NSEIX:NIFTY1!',
+  'WORLD:CL_FUT': 'NYMEX:CL1!',
+  'WORLD:BZ_FUT': 'ICEEUR:BRN1!',
+};
 
 const YAHOO_SEARCH_URL = 'https://query1.finance.yahoo.com/v1/finance/search';
 const YAHOO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
@@ -31,7 +38,7 @@ export interface WorldQuote {
   ltp: number;
   ts: number;
   prevClose?: number;
-  source: 'yahoo';
+  source: 'yahoo' | 'tradingview';
 }
 
 const US_EXCHANGES = new Set([
@@ -40,6 +47,9 @@ const US_EXCHANGES = new Set([
 ]);
 
 const CURATED_DEFS: WorldSymbolMeta[] = [
+  // ---- India Offshore / GIFT City ----
+  { id: 'WORLD:GIFT_NIFTY', ticker: 'GIFT_NIFTY', name: 'GIFT Nifty 50 Futures (NSE IX)', market: 'WORLD', exchangeLabel: 'NSEIX', kind: 'future', currency: 'USD', tz: 'Asia/Kolkata', tickSize: 0.5, yahooSym: 'NSEIX:NIFTY1!' },
+
   // ---- US Futures (Index & Treasury) ----
   { id: 'US:ES_FUT', ticker: 'ES_FUT', name: 'S&P 500 E-Mini Futures (ES)', market: 'US', exchangeLabel: 'CME', kind: 'future', currency: 'USD', tz: 'America/New_York', tickSize: 0.25, yahooSym: 'ES=F' },
   { id: 'US:NQ_FUT', ticker: 'NQ_FUT', name: 'Nasdaq 100 E-Mini Futures (NQ)', market: 'US', exchangeLabel: 'CME', kind: 'future', currency: 'USD', tz: 'America/New_York', tickSize: 0.25, yahooSym: 'NQ=F' },
@@ -392,6 +402,14 @@ export class WorldCandleBackend implements CandleBackend {
     if (!yint) throw new BrokerError(`Unsupported interval: ${base}`, 'bad_request');
     const maxSec = (MAX_DAYS[base] ?? 55) * 86_400;
     const clampedFrom = Math.min(to - 60, Math.max(from, to - maxSec));
+
+    const tvSym = WORLD_TV_MAP[rec.id];
+    if (tvSym) {
+      const rows = await fetchTradingViewCandles(tvSym, base, clampedFrom, to);
+      if (rows.length > 0) return { rows, dropped: 0 };
+      if (rec.id === 'WORLD:GIFT_NIFTY') return { rows: [], dropped: 0 };
+    }
+
     const payload = await fetchYahooChart(this.fetchImpl, rec.token, {
       period1: String(clampedFrom),
       period2: String(to),
@@ -413,6 +431,26 @@ export async function fetchWorldLiveQuote(
   prevCloseCache: Map<string, { v: number; at: number }>,
   now: () => number,
 ): Promise<WorldQuote> {
+  const tvSym = WORLD_TV_MAP[rec.id];
+  if (tvSym) {
+    const tvq = await fetchTradingViewLiveQuote(fetchImpl, tvSym);
+    if (tvq && tvq.ltp > 0) {
+      if (tvq.prevClose && tvq.prevClose > 0) {
+        prevCloseCache.set(rec.id, { v: tvq.prevClose, at: now() });
+      }
+      return {
+        sym: rec.id,
+        ltp: tvq.ltp,
+        ts: tvq.ts,
+        ...(tvq.prevClose ? { prevClose: tvq.prevClose } : {}),
+        source: 'tradingview',
+      };
+    }
+    if (rec.id === 'WORLD:GIFT_NIFTY') {
+      throw new BrokerError(`No TradingView quote available for ${rec.id}`, 'network');
+    }
+  }
+
   const cachedPc = prevCloseCache.get(rec.id);
   let prevClose = cachedPc && now() - cachedPc.at < 300_000 ? cachedPc.v : undefined;
   try {

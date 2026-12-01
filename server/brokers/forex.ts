@@ -10,7 +10,13 @@ import { safeText } from '../util/log';
 import { BrokerError } from './errors';
 import { makeRecord, searchRecords, SEG, toHubSymbol } from './symbols';
 import type { CandleBackend } from './types';
+import { fetchTradingViewCandles, fetchTradingViewLiveQuote } from './tradingview';
 import { fetchYahooChart, parseYahooChart } from './yahoo';
+
+const FX_TV_MAP: Record<string, string> = {
+  XAUUSD: 'TVC:GOLD',
+  XAGUSD: 'TVC:SILVER',
+};
 
 const SWISSQUOTE_BASE = 'https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument';
 
@@ -19,7 +25,7 @@ export interface ForexQuote {
   ltp: number;
   ts: number;
   prevClose?: number;
-  source: 'swissquote' | 'yahoo';
+  source: 'swissquote' | 'yahoo' | 'tradingview';
 }
 
 const FX_DEFS: Array<[string, string, number]> = [
@@ -145,6 +151,11 @@ export class ForexCandleBackend implements CandleBackend {
   async fetch(rec: InstrumentRecord, base: string, from: number, to: number): Promise<{ rows: CandleRow[]; dropped: number }> {
     const yint = YAHOO_INTERVAL[base];
     if (!yint) throw new BrokerError(`Unsupported interval: ${base}`, 'bad_request');
+    const tvSym = FX_TV_MAP[rec.ticker];
+    if (tvSym) {
+      const rows = await fetchTradingViewCandles(tvSym, base, from, to);
+      if (rows.length > 0) return { rows, dropped: 0 };
+    }
     const ysym = toYahooForexSymbol(rec.ticker);
     const payload = await fetchYahooChart(this.fetchImpl, ysym, {
       period1: String(from),
@@ -210,6 +221,23 @@ export async function fetchForexLiveQuote(
   prevCloseCache: Map<string, { v: number; at: number }>,
   now: () => number,
 ): Promise<ForexQuote> {
+  const tvSym = FX_TV_MAP[rec.ticker];
+  if (tvSym) {
+    const tvq = await fetchTradingViewLiveQuote(fetchImpl, tvSym);
+    if (tvq && tvq.ltp > 0) {
+      if (tvq.prevClose && tvq.prevClose > 0) {
+        prevCloseCache.set(rec.id, { v: tvq.prevClose, at: now() });
+      }
+      return {
+        sym: rec.id,
+        ltp: tvq.ltp,
+        ts: tvq.ts,
+        ...(tvq.prevClose ? { prevClose: tvq.prevClose } : {}),
+        source: 'tradingview',
+      };
+    }
+  }
+
   const cachedPc = prevCloseCache.get(rec.id);
   let prevClose = cachedPc && now() - cachedPc.at < 300_000 ? cachedPc.v : undefined;
 
